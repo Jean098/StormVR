@@ -22,7 +22,7 @@ jobs:
       - name: Compilar
         working-directory: Source/android
         run: |
-          rm -f local.properties
+          rm -rf local.properties .gradle app/build moonlightcore/build
           gradle --no-daemon :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/StormVR-Tempestade.apk"
       - uses: softprops/action-gh-release@v2
