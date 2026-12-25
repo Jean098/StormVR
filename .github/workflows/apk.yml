@@ -1,0 +1,33 @@
+name: APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [tempestade]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+      - name: Android SDK e NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "platforms;android-35" "ndk;27.0.12077973" > /dev/null
+      - name: Compilar
+        working-directory: Source/android
+        run: |
+          rm -f local.properties
+          gradle --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/StormVR-Tempestade.apk"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tempestade-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: StormVR Tempestade
+          files: StormVR-Tempestade.apk

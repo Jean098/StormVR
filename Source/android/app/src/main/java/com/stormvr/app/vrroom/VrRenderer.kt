@@ -617,7 +617,7 @@ class VrRenderer(
     // programa da sala (procedural)
     private var roomProg = 0
     private var rPos = 0; private var rVP = 0; private var rModel = 0; private var rColor = 0
-    private var rMode = 0; private var rScale = 0; private var rLight = 0; private var rLite = 0
+    private var rMode = 0; private var rScale = 0; private var rLight = 0; private var rLite = 0; private var rTime = 0
 
     // programa das mãos (malha com normais)
     private var handProg = 0
@@ -667,6 +667,7 @@ class VrRenderer(
         rScale = GLES20.glGetUniformLocation(roomProg, "uScale")
         rLight = GLES20.glGetUniformLocation(roomProg, "uLight")
         rLite = GLES20.glGetUniformLocation(roomProg, "uLite")
+        rTime = GLES20.glGetUniformLocation(roomProg, "uTime")
 
         surfExt = SurfProg(SURF_VS, EXT_FS)
         surfUi = SurfProg(SURF_VS, SURF_UI_FS)
@@ -1473,54 +1474,25 @@ class VrRenderer(
         quadRoom(shade(c, 0.65f), mode, sy, sz)
     }
 
+    // Cenario de tempestade: a caixa em volta so serve de "tela"; o desenho usa a direcao do olhar.
     private fun drawRoom() {
         GLES20.glUseProgram(roomProg)
+        GLES20.glUniform1f(rTime, (android.os.SystemClock.elapsedRealtime() % 600000L) / 1000f)
         val midZ = (floorZ + ceilZ) / 2
         val hZ = ceilZ - floorZ
 
-        // piso de madeira + tapete
         basis(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, floorZ, 10f, 10f)
-        quadRoom(cWood, 1f, 10f, 10f)
-        basis(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0.3f, floorZ + 0.006f, 5.4f, 4.2f)
-        quadRoom(cWhite, 5f, 5.4f, 4.2f)
-        // teto com luminárias embutidas
+        quadRoom(cDark, 10f, 10f, 10f)
         basis(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, -1f, 0f, 0f, ceilZ, 10f, 10f)
-        quadRoom(cDark, 3f, 10f, 10f)
-        // paredes (ripadas, rodapé e luz de teto)
+        quadRoom(cDark, 9f, 10f, 10f)
         basis(1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f, 0f, 5f, midZ, 10f, hZ)
-        quadRoom(cWall, 2f, 10f, hZ)
+        quadRoom(cDark, 9f, 10f, hZ)
         basis(1f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, 0f, -5f, midZ, 10f, hZ)
-        quadRoom(cWall, 2f, 10f, hZ)
+        quadRoom(cDark, 9f, 10f, hZ)
         basis(0f, 1f, 0f, 0f, 0f, 1f, -1f, 0f, 0f, 5f, 0f, midZ, 10f, hZ)
-        quadRoom(cWall2, 2f, 10f, hZ)
+        quadRoom(cDark, 9f, 10f, hZ)
         basis(0f, 1f, 0f, 0f, 0f, 1f, 1f, 0f, 0f, -5f, 0f, midZ, 10f, hZ)
-        quadRoom(cWall2, 2f, 10f, hZ)
-
-        // brilho ambiente atrás da tela
-        basis(1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f, st.wx, 4.97f, st.wz, 9.5f, 5.0f)
-        quadRoom(cGlow, 4f, 1f, 1f)
-
-        // janela noturna (parede leste) e estante (parede oeste)
-        basis(0f, 1f, 0f, 0f, 0f, 1f, -1f, 0f, 0f, 4.985f, 0.4f, 0.7f, 5.0f, 2.7f)
-        quadRoom(cWindowFrame, 8f, 1f, 1f)
-        basis(0f, 1f, 0f, 0f, 0f, 1f, -1f, 0f, 0f, 4.97f, 0.4f, 0.7f, 4.8f, 2.5f)
-        quadRoom(cWhite, 6f, 4.8f, 2.5f)
-        basis(0f, 1f, 0f, 0f, 0f, 1f, 1f, 0f, 0f, -4.97f, 0.2f, 0.4f, 7.0f, 3.6f)
-        quadRoom(cWhite, 7f, 7.0f, 3.6f)
-
-        // móveis
-        box(0f, 4.55f, floorZ, 5.2f, 0.7f, 0.75f, cConsole)             // rack da TV
-        box(-3.4f, 4.5f, floorZ, 0.55f, 0.5f, 2.3f, cSpeaker)           // caixas de som
-        box(3.4f, 4.5f, floorZ, 0.55f, 0.5f, 2.3f, cSpeaker)
-        box(0f, -3.7f, floorZ, 3.2f, 1.0f, 0.55f, cSofa)                // sofá atrás
-        box(0f, -4.15f, floorZ + 0.55f, 3.2f, 0.25f, 0.75f, cSofa)
-        box(-1.55f, -3.7f, floorZ + 0.55f, 0.25f, 1.0f, 0.3f, cSofa)
-        box(1.55f, -3.7f, floorZ + 0.55f, 0.25f, 1.0f, 0.3f, cSofa)
-        // abajures de piso
-        for (sx in floatArrayOf(-4.3f, 4.3f)) {
-            box(sx, 3.6f, floorZ, 0.07f, 0.07f, 2.1f, cPole)
-            box(sx, 3.6f, floorZ + 2.1f, 0.38f, 0.38f, 0.38f, cLampHead, 8f)
-        }
+        quadRoom(cDark, 9f, 10f, hZ)
     }
 
     private fun quadRoom(c: FloatArray, mode: Float, sx: Float, sy: Float) {
@@ -1595,10 +1567,48 @@ class VrRenderer(
             uniform vec2 uScale;
             uniform vec4 uLight;
             uniform float uLite;
+            uniform float uTime;
             varying vec2 vPos;
             varying vec3 vW;
 
             float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+            float noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                           mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+            }
+
+            vec3 storm(vec3 d, bool ground) {
+                float az = atan(d.x, d.y) / 6.2831853;
+                float slot = floor(uTime / 5.0);
+                float t = uTime - slot * 5.0;
+                float flash = step(0.3, hash(vec2(slot, 7.0))) *
+                    (exp(-t * 9.0) + 0.6 * exp(-abs(t - 0.35) * 14.0));
+                vec3 col;
+                if (ground) {
+                    float wave = noise(d.xy / max(-d.z, 0.15) * 3.0 + vec2(uTime * 0.6, uTime * 0.3));
+                    col = vec3(0.02, 0.035, 0.05) + wave * vec3(0.03, 0.05, 0.07);
+                    col += flash * wave * 0.25;
+                } else {
+                    vec2 q = d.xy / (abs(d.z) + 0.35) * 2.2 + vec2(uTime * 0.08, uTime * 0.03);
+                    float c = 0.55 * noise(q) + 0.3 * noise(q * 2.1) + 0.15 * noise(q * 4.3);
+                    col = mix(vec3(0.03, 0.04, 0.06), vec3(0.22, 0.25, 0.30), smoothstep(0.35, 0.75, c));
+                    col += flash * (0.25 + 0.5 * c) * vec3(0.8, 0.85, 1.0);
+                    float boltAz = hash(vec2(slot, 13.0)) - 0.5;
+                    float zig = (noise(vec2(d.z * 14.0, slot)) - 0.5) * 0.05;
+                    float dist = abs(fract(az - boltAz - zig + 0.5) - 0.5);
+                    col += step(dist, 0.0025) * step(d.z, 0.55) * flash * vec3(1.5);
+                }
+                float column = floor((az + 0.5) * 260.0);
+                float fall = fract(d.z * 2.5 + uTime * (1.8 + hash(vec2(column, 1.0))) + hash(vec2(column, 2.0)));
+                float thin = step(abs(fract((az + 0.5) * 260.0) - 0.5), 0.09);
+                float drop = thin * step(0.82, fall) * step(0.45, hash(vec2(column, 3.0)));
+                col += drop * (0.12 + 0.3 * flash) * vec3(0.7, 0.8, 1.0);
+                return col;
+            }
 
             void main() {
                 vec2 m = (vPos + 0.5) * uScale;
@@ -1607,6 +1617,7 @@ class VrRenderer(
                 int mode = int(uMode + 0.5);
 
                 if (mode == 8) { gl_FragColor = uColor; return; }
+                if (mode >= 9) { gl_FragColor = vec4(storm(normalize(vW), mode == 10), 1.0); return; }
 
                 if (mode == 4) {                       // brilho radial (ambilight)
                     float r = length(vPos * 2.0);

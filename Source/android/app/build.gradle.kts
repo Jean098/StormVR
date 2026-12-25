@@ -15,6 +15,7 @@ android {
         versionName = "0.4.0"
     }
     buildTypes {
+        debug { applicationIdSuffix = ".tempestade" }
         release { isMinifyEnabled = false }
     }
     compileOptions {
