@@ -1516,12 +1516,12 @@ class VrRenderer(
         val sheet = floatArrayOf(0.75f, 0.77f, 0.82f, 1f)
         val blanket = floatArrayOf(0.16f, 0.24f, 0.45f, 1f)
         val pillow = floatArrayOf(0.90f, 0.90f, 0.92f, 1f)
-        box(0f, 0.6f, floorZ, 2.6f, 3.8f, 0.45f, wood)                  // estrado
-        box(0f, 0.6f, floorZ + 0.45f, 2.45f, 3.65f, 0.3f, sheet)        // colchao
-        box(0f, 1.25f, floorZ + 0.75f, 2.5f, 2.4f, 0.1f, blanket)       // cobertor
-        box(-0.6f, -0.85f, floorZ + 0.75f, 0.9f, 0.55f, 0.18f, pillow)
-        box(0.6f, -0.85f, floorZ + 0.75f, 0.9f, 0.55f, 0.18f, pillow)
-        box(0f, -1.35f, floorZ, 2.7f, 0.15f, 1.4f, wood)                // cabeceira
+        box(0f, 0.6f, floorZ, 2.6f, 3.8f, 0.45f, wood, 11f)                  // estrado
+        box(0f, 0.6f, floorZ + 0.45f, 2.45f, 3.65f, 0.3f, sheet, 11f)        // colchao
+        box(0f, 1.25f, floorZ + 0.75f, 2.5f, 2.4f, 0.1f, blanket, 11f)       // cobertor
+        box(-0.6f, -0.85f, floorZ + 0.75f, 0.9f, 0.55f, 0.18f, pillow, 11f)
+        box(0.6f, -0.85f, floorZ + 0.75f, 0.9f, 0.55f, 0.18f, pillow, 11f)
+        box(0f, -1.35f, floorZ, 2.7f, 0.15f, 1.4f, wood, 11f)                // cabeceira
     }
 
     private fun quadRoom(c: FloatArray, mode: Float, sx: Float, sy: Float) {
@@ -1612,34 +1612,90 @@ class VrRenderer(
                            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
             }
 
+            float fbm(vec2 p) {
+                float v = 0.0;
+                float a = 0.5;
+                for (int i = 0; i < 5; i++) {
+                    v += a * noise(p);
+                    p = vec2(1.6 * p.x + 1.2 * p.y, -1.2 * p.x + 1.6 * p.y);
+                    a *= 0.5;
+                }
+                return v;
+            }
+
+            vec3 sky(vec3 d, float flash) {
+                float h = max(d.z, 0.0);
+                vec2 q = d.xy / (h + 0.18) * 1.4 + vec2(uTime * 0.05, uTime * 0.02);
+                float warp = fbm(q * 0.8 - uTime * 0.02);
+                float c = fbm(q + warp * 1.6);
+                float low = smoothstep(0.38, 0.72, c);
+                vec3 col = mix(vec3(0.015, 0.022, 0.038), vec3(0.20, 0.24, 0.31), low);
+                col += smoothstep(0.62, 0.85, c) * vec3(0.10, 0.11, 0.13);
+                col = mix(vec3(0.16, 0.19, 0.24), col, smoothstep(0.0, 0.22, h));
+                vec2 bd = vec2(sin(uBolt * 6.2831853), cos(uBolt * 6.2831853));
+                float near = pow(max(dot(normalize(d.xy + vec2(0.0001)), bd), 0.0), 6.0);
+                col += flash * (0.10 + 0.9 * low * c) * (0.25 + 0.75 * near) * vec3(0.75, 0.82, 1.0);
+                return col;
+            }
+
+            float waveHeight(vec2 p) {
+                float t = uTime;
+                float h = 0.30 * sin(dot(p, vec2(0.32, 0.55)) + t * 1.3);
+                h += 0.18 * sin(dot(p, vec2(-0.75, 0.42)) + t * 1.7);
+                h += 0.09 * sin(dot(p, vec2(1.30, 0.90)) + t * 2.6);
+                h += 0.45 * noise(p * 0.55 + vec2(t * 0.45, t * 0.25));
+                h += 0.16 * noise(p * 1.9 - vec2(t * 0.8, t * 0.5));
+                return h;
+            }
+
             vec3 storm(vec3 d, bool ground) {
                 float az = atan(d.x, d.y) / 6.2831853;
                 float flash = uFlash;
                 vec3 col;
-                if (ground) {
-                    float wave = noise(d.xy / max(-d.z, 0.15) * 3.0 + vec2(uTime * 0.6, uTime * 0.3));
-                    col = vec3(0.02, 0.035, 0.05) + wave * vec3(0.03, 0.05, 0.07);
-                    col += flash * wave * 0.25;
+                if (d.z < 0.0) {
+                    float dist = min(2.4 / max(-d.z, 0.02), 90.0);
+                    vec2 p = d.xy * dist;
+                    float e = 0.15 + dist * 0.012;
+                    float h = waveHeight(p);
+                    float soften = 1.0 / (1.0 + dist * 0.045);
+                    vec3 n = normalize(vec3((h - waveHeight(p + vec2(e, 0.0))) / e * soften,
+                                            (h - waveHeight(p + vec2(0.0, e))) / e * soften, 1.0));
+                    vec3 r = reflect(d, n);
+                    r.z = abs(r.z);
+                    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-d, n), 0.0), 4.0);
+                    col = mix(vec3(0.006, 0.045, 0.062) * (1.0 + 1.6 * max(h, 0.0)), sky(r, flash) * 1.8 + vec3(0.02, 0.035, 0.05), fres);
+                    float foam = smoothstep(0.45, 0.90, h) * smoothstep(0.40, 0.75, fbm(p * 2.2 + uTime * 0.4));
+                    col = mix(col, vec3(0.45, 0.52, 0.58) * (1.0 + flash), foam * soften);
+                    col = mix(col, sky(normalize(vec3(d.xy, 0.01)), flash), smoothstep(12.0, 80.0, dist));
                 } else {
-                    vec2 q = d.xy / (abs(d.z) + 0.35) * 2.2 + vec2(uTime * 0.08, uTime * 0.03);
-                    float c = 0.55 * noise(q) + 0.3 * noise(q * 2.1) + 0.15 * noise(q * 4.3);
-                    col = mix(vec3(0.03, 0.04, 0.06), vec3(0.22, 0.25, 0.30), smoothstep(0.35, 0.75, c));
-                    col += flash * (0.25 + 0.5 * c) * vec3(0.8, 0.85, 1.0);
-                    float boltAz = uBolt;
-                    float zig = (noise(vec2(d.z * 14.0, uBolt * 50.0)) - 0.5) * 0.05;
-                    float dist = abs(fract(az - boltAz - zig + 0.5) - 0.5);
-                    col += step(dist, 0.0025) * step(d.z, 0.55) * flash * vec3(1.5);
+                    col = sky(d, flash);
+                    float zig = (fbm(vec2(d.z * 9.0, uBolt * 50.0)) - 0.5) * 0.09;
+                    float away = abs(fract(az - uBolt - zig + 0.5) - 0.5);
+                    float on = step(d.z, 0.5) * clamp(flash, 0.0, 1.0);
+                    col += (step(away, 0.0016) + 0.0015 / (away + 0.004) * 0.25) * on * vec3(0.85, 0.9, 1.3);
                 }
                 for (int k = 0; k < 2; k++) {
                     float n = k == 0 ? 150.0 : 260.0;
-                    float x = (az + 0.5) * n;
+                    float x = (az + 0.5) * n + d.z * (k == 0 ? 5.0 : 8.0);
                     float column = floor(x);
                     float fall = fract(d.z * (k == 0 ? 3.0 : 5.0) + uTime * (2.2 + hash(vec2(column, 1.0))) + hash(vec2(column, 2.0)));
-                    float thin = 1.0 - smoothstep(0.06, 0.2, abs(fract(x) - 0.5));
-                    float drop = thin * smoothstep(0.55, 1.0, fall);
-                    col += drop * ((k == 0 ? 0.45 : 0.28) + 0.35 * flash) * vec3(0.7, 0.8, 1.0);
+                    float thin = 1.0 - smoothstep(0.04, 0.16, abs(fract(x) - 0.5));
+                    float drop = thin * smoothstep(0.65, 1.0, fall);
+                    col += drop * ((k == 0 ? 0.18 : 0.10) + 0.3 * flash) * vec3(0.7, 0.8, 1.0);
                 }
                 return col;
+            }
+
+            // cama: trama de tecido, dobras e veios da madeira, com luz fria e clarao dos raios
+            vec3 cloth(vec3 base, vec3 w) {
+                float wood = step(base.b * 1.6, base.r);
+                float folds = fbm(w.xy * 3.2 + w.z * 2.0);
+                float fine = noise(w.xy * 90.0 + w.z * 90.0);
+                vec3 col = base * (0.62 + 0.55 * folds + 0.14 * fine);
+                if (wood > 0.5) col = base * (0.7 + 0.5 * noise(vec2(w.x * 3.0 + w.z * 3.0, w.y * 40.0 + w.z * 40.0)));
+                vec2 e = abs(vPos) * 2.0;
+                col *= 1.0 - 0.35 * smoothstep(0.82, 1.0, max(e.x, e.y));
+                return col * (vec3(0.50, 0.56, 0.70) + uFlash * 0.8);
             }
 
             void main() {
@@ -1649,6 +1705,7 @@ class VrRenderer(
                 int mode = int(uMode + 0.5);
 
                 if (mode == 8) { gl_FragColor = uColor; return; }
+                if (mode == 11) { gl_FragColor = vec4(cloth(uColor.rgb, vW), 1.0); return; }
                 if (mode >= 9) { gl_FragColor = vec4(storm(normalize(vW), mode == 10), 1.0); return; }
 
                 if (mode == 4) {                       // brilho radial (ambilight)

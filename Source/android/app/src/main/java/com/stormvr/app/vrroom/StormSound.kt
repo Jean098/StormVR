@@ -41,13 +41,13 @@ object StormSound {
             val white = r.nextFloat() * 2f - 1f
             soft += 0.35f * (white - soft)
             low = (low + 0.02f * (r.nextFloat() * 2f - 1f)) / 1.02f
-            var v = soft * 0.16f
+            var v = soft * 0.045f           // chuva baixa, para nao cobrir o video
             val sec = i.toFloat() / RATE
             for (s in STRIKES) {
                 val d = sec - s - 0.5f                  // o trovao chega um pouco depois do clarao
                 if (d > 0f && d < 4f) {
                     val env = minOf(d / 0.08f, 1f) * (1f - d / 4f) * (1f - d / 4f)
-                    v += low * env * 5f
+                    v += low * env * 3f
                 }
             }
             pcm[i] = (v.coerceIn(-1f, 1f) * 30000f).toInt().toShort()

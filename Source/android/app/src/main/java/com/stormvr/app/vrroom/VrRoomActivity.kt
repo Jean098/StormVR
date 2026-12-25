@@ -193,6 +193,7 @@ class VrRoomActivity : Activity() {
         state.imuPos = p.getBoolean("imupos", true)
         state.handMaxFps = p.getInt("handfps", 30).coerceIn(10, 60)
         state.scrAz = p.getFloat("scraz", 0f).coerceIn(-180f, 180f)
+        state.width = p.getFloat("scrwidth", state.width).coerceIn(1.2f, 7.5f)
         state.scrEl = p.getFloat("screl", 0f).coerceIn(-80f, 80f)
         state.scrYaw = p.getFloat("scryaw", 0f).coerceIn(-180f, 180f)
         state.scrPitch = p.getFloat("scrpitch", 0f).coerceIn(-180f, 180f)
@@ -222,7 +223,7 @@ class VrRoomActivity : Activity() {
             .putFloat("dscrw", state.dotsScreenW).putFloat("dscrh", state.dotsScreenH)
             .putBoolean("imupos", state.imuPos)
             .putInt("handfps", state.handMaxFps)
-            .putFloat("scraz", state.scrAz).putFloat("screl", state.scrEl)
+            .putFloat("scraz", state.scrAz).putFloat("screl", state.scrEl).putFloat("scrwidth", state.width)
             .putFloat("scryaw", state.scrYaw).putFloat("scrpitch", state.scrPitch).putFloat("scrroll", state.scrRoll)
             .apply()
     }
@@ -265,7 +266,7 @@ class VrRoomActivity : Activity() {
         loadPrefs()
         renderer = VrRenderer(this, state, ui) { s -> runOnUiThread { onTexSurface(s) } }
         glView = GLSurfaceView(this).apply {
-            setOnTouchListener { _, ev -> if (vrMode && state.fullscreen) { forwardFullscreenTouch(ev); true } else if (vrMode && fingerCtl) { fingerTouch(ev); true } else false }
+            setOnTouchListener { _, ev -> if (vrMode && state.fullscreen) { forwardFullscreenTouch(ev); true } else if (vrMode && fingerCtl) { if (tvApp == TvApp.SABER || !screenGesture(ev)) fingerTouch(ev); true } else false }
             setEGLContextClientVersion(2)
             setZOrderOnTop(true)
             setRenderer(renderer)
@@ -1234,6 +1235,61 @@ class VrRoomActivity : Activity() {
     /** Tocar = clique; segurar um instante e arrastar = mover a mira (relativo, não volta ao centro ao tirar o dedo). */
     private fun fingerTouch(ev: MotionEvent) {
         fAim.onTouch(ev, glView.width.toFloat().coerceAtLeast(1f), glView.height.toFloat().coerceAtLeast(1f), android.os.SystemClock.uptimeMillis())
+    }
+
+    // ---- gestos da tela: segurar parado e arrastar = mover; dois dedos (afastar/juntar) = aumentar/diminuir
+    private var gMode = 0                    // 0 = nada, 1 = movendo, 2 = redimensionando
+    private var gX = 0f
+    private var gY = 0f
+    private var gAz = 0f
+    private var gEl = 0f
+    private var gDist = 0f
+    private var gWidth = 0f
+    private val gHold = Runnable {
+        gMode = 1
+        gAz = state.scrAz; gEl = state.scrEl
+        cancelAim()
+        glView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    private fun cancelAim() {
+        val t = android.os.SystemClock.uptimeMillis()
+        val c = MotionEvent.obtain(t, t, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        fingerTouch(c)
+        c.recycle()
+    }
+
+    private fun spread(ev: MotionEvent) = kotlin.math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1))
+
+    /** true = o toque foi usado por um gesto da tela (nao vira mira nem clique). */
+    private fun screenGesture(ev: MotionEvent): Boolean {
+        val w = glView.width.toFloat().coerceAtLeast(1f)
+        val h = glView.height.toFloat().coerceAtLeast(1f)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                gMode = 0; gX = ev.x; gY = ev.y
+                glView.postDelayed(gHold, 450L)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (ev.pointerCount == 2) {
+                glView.removeCallbacks(gHold)
+                gMode = 2; gDist = spread(ev).coerceAtLeast(1f); gWidth = state.width
+                cancelAim()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (gMode == 0 && kotlin.math.hypot(ev.x - gX, ev.y - gY) > w * 0.025f) glView.removeCallbacks(gHold)
+                if (gMode == 1) {
+                    state.scrAz = (gAz + (ev.x - gX) / w * 120f).coerceIn(-180f, 180f)
+                    state.scrEl = (gEl - (ev.y - gY) / h * 90f).coerceIn(-60f, 60f)
+                }
+                if (gMode == 2 && ev.pointerCount >= 2) state.width = (gWidth * spread(ev) / gDist).coerceIn(1.2f, 7.5f)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                glView.removeCallbacks(gHold)
+                if (gMode != 0) { gMode = 0; savePrefs(); return true }
+            }
+        }
+        return gMode != 0
     }
 
     /** Aplica os dedos como se fossem os controles que não estão conectados (controle real e mãos rastreadas têm prioridade). */
