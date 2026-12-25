@@ -617,7 +617,7 @@ class VrRenderer(
     // programa da sala (procedural)
     private var roomProg = 0
     private var rPos = 0; private var rVP = 0; private var rModel = 0; private var rColor = 0
-    private var rMode = 0; private var rScale = 0; private var rLight = 0; private var rLite = 0; private var rTime = 0
+    private var rMode = 0; private var rScale = 0; private var rLight = 0; private var rLite = 0; private var rTime = 0; private var rFlash = 0; private var rBolt = 0
 
     // programa das mãos (malha com normais)
     private var handProg = 0
@@ -668,6 +668,8 @@ class VrRenderer(
         rLight = GLES20.glGetUniformLocation(roomProg, "uLight")
         rLite = GLES20.glGetUniformLocation(roomProg, "uLite")
         rTime = GLES20.glGetUniformLocation(roomProg, "uTime")
+        rFlash = GLES20.glGetUniformLocation(roomProg, "uFlash")
+        rBolt = GLES20.glGetUniformLocation(roomProg, "uBolt")
 
         surfExt = SurfProg(SURF_VS, EXT_FS)
         surfUi = SurfProg(SURF_VS, SURF_UI_FS)
@@ -1046,7 +1048,7 @@ class VrRenderer(
     }
 
     private fun drawScene() {
-        if (st.passthrough) drawBackground() else drawRoom()
+        if (st.passthrough) { StormSound.stop(); drawBackground() } else { StormSound.play(); drawRoom() }
         drawBrowserWindow()
 
         // ----- teclado (plano, flutuando na frente) -----
@@ -1478,6 +1480,18 @@ class VrRenderer(
     private fun drawRoom() {
         GLES20.glUseProgram(roomProg)
         GLES20.glUniform1f(rTime, (android.os.SystemClock.elapsedRealtime() % 600000L) / 1000f)
+        val cycle = (android.os.SystemClock.elapsedRealtime() % StormSound.CYCLE_MS) / 1000f
+        var flash = 0f
+        var bolt = 0f
+        StormSound.STRIKES.forEachIndexed { i, s ->
+            val t = cycle - s
+            if (t >= 0f && t < 1f) {
+                flash = kotlin.math.exp(-t * 9f) + 0.6f * kotlin.math.exp(-kotlin.math.abs(t - 0.35f) * 14f)
+                bolt = floatArrayOf(0.02f, -0.12f, 0.15f)[i]
+            }
+        }
+        GLES20.glUniform1f(rFlash, flash)
+        GLES20.glUniform1f(rBolt, bolt)
         val midZ = (floorZ + ceilZ) / 2
         val hZ = ceilZ - floorZ
 
@@ -1493,6 +1507,21 @@ class VrRenderer(
         quadRoom(cDark, 9f, 10f, hZ)
         basis(0f, 1f, 0f, 0f, 0f, 1f, 1f, 0f, 0f, -5f, 0f, midZ, 10f, hZ)
         quadRoom(cDark, 9f, 10f, hZ)
+        drawBed()
+    }
+
+    // cama embaixo de quem esta olhando: travesseiros atras, pe da cama na frente
+    private fun drawBed() {
+        val wood = floatArrayOf(0.24f, 0.13f, 0.07f, 1f)
+        val sheet = floatArrayOf(0.75f, 0.77f, 0.82f, 1f)
+        val blanket = floatArrayOf(0.16f, 0.24f, 0.45f, 1f)
+        val pillow = floatArrayOf(0.90f, 0.90f, 0.92f, 1f)
+        box(0f, 0.6f, floorZ, 2.6f, 3.8f, 0.45f, wood)                  // estrado
+        box(0f, 0.6f, floorZ + 0.45f, 2.45f, 3.65f, 0.3f, sheet)        // colchao
+        box(0f, 1.25f, floorZ + 0.75f, 2.5f, 2.4f, 0.1f, blanket)       // cobertor
+        box(-0.6f, -0.85f, floorZ + 0.75f, 0.9f, 0.55f, 0.18f, pillow)
+        box(0.6f, -0.85f, floorZ + 0.75f, 0.9f, 0.55f, 0.18f, pillow)
+        box(0f, -1.35f, floorZ, 2.7f, 0.15f, 1.4f, wood)                // cabeceira
     }
 
     private fun quadRoom(c: FloatArray, mode: Float, sx: Float, sy: Float) {
@@ -1568,6 +1597,8 @@ class VrRenderer(
             uniform vec4 uLight;
             uniform float uLite;
             uniform float uTime;
+            uniform float uFlash;
+            uniform float uBolt;
             varying vec2 vPos;
             varying vec3 vW;
 
@@ -1583,10 +1614,7 @@ class VrRenderer(
 
             vec3 storm(vec3 d, bool ground) {
                 float az = atan(d.x, d.y) / 6.2831853;
-                float slot = floor(uTime / 5.0);
-                float t = uTime - slot * 5.0;
-                float flash = step(0.3, hash(vec2(slot, 7.0))) *
-                    (exp(-t * 9.0) + 0.6 * exp(-abs(t - 0.35) * 14.0));
+                float flash = uFlash;
                 vec3 col;
                 if (ground) {
                     float wave = noise(d.xy / max(-d.z, 0.15) * 3.0 + vec2(uTime * 0.6, uTime * 0.3));
@@ -1597,16 +1625,20 @@ class VrRenderer(
                     float c = 0.55 * noise(q) + 0.3 * noise(q * 2.1) + 0.15 * noise(q * 4.3);
                     col = mix(vec3(0.03, 0.04, 0.06), vec3(0.22, 0.25, 0.30), smoothstep(0.35, 0.75, c));
                     col += flash * (0.25 + 0.5 * c) * vec3(0.8, 0.85, 1.0);
-                    float boltAz = hash(vec2(slot, 13.0)) - 0.5;
-                    float zig = (noise(vec2(d.z * 14.0, slot)) - 0.5) * 0.05;
+                    float boltAz = uBolt;
+                    float zig = (noise(vec2(d.z * 14.0, uBolt * 50.0)) - 0.5) * 0.05;
                     float dist = abs(fract(az - boltAz - zig + 0.5) - 0.5);
                     col += step(dist, 0.0025) * step(d.z, 0.55) * flash * vec3(1.5);
                 }
-                float column = floor((az + 0.5) * 260.0);
-                float fall = fract(d.z * 2.5 + uTime * (1.8 + hash(vec2(column, 1.0))) + hash(vec2(column, 2.0)));
-                float thin = step(abs(fract((az + 0.5) * 260.0) - 0.5), 0.09);
-                float drop = thin * step(0.82, fall) * step(0.45, hash(vec2(column, 3.0)));
-                col += drop * (0.12 + 0.3 * flash) * vec3(0.7, 0.8, 1.0);
+                for (int k = 0; k < 2; k++) {
+                    float n = k == 0 ? 150.0 : 260.0;
+                    float x = (az + 0.5) * n;
+                    float column = floor(x);
+                    float fall = fract(d.z * (k == 0 ? 3.0 : 5.0) + uTime * (2.2 + hash(vec2(column, 1.0))) + hash(vec2(column, 2.0)));
+                    float thin = 1.0 - smoothstep(0.06, 0.2, abs(fract(x) - 0.5));
+                    float drop = thin * smoothstep(0.55, 1.0, fall);
+                    col += drop * ((k == 0 ? 0.45 : 0.28) + 0.35 * flash) * vec3(0.7, 0.8, 1.0);
+                }
                 return col;
             }
 

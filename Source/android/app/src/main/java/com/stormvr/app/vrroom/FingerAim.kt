@@ -24,11 +24,17 @@ class FingerAim(private val yawRange: Float, private val pitchRange: Float) {
     private val sx = FloatArray(2); private val sy = FloatArray(2)
     private val lx = FloatArray(2); private val ly = FloatArray(2)
     private val clickUntil = LongArray(2)
+    private val held = BooleanArray(2)          // ja clicou por ter segurado parado
 
     @Synchronized fun reset() { for (i in 0..1) { yaw[i] = 0f; pitch[i] = 0f; used[i] = false; pid[i] = -1; armed[i] = false; clickUntil[i] = 0L } }
     /** Mira presente desde o começo (StormSaber: os sabres já aparecem na frente). */
     @Synchronized fun showBoth() { used[0] = true; used[1] = true }
-    @Synchronized fun click(i: Int, now: Long): Boolean = now < clickUntil[i]
+    @Synchronized fun click(i: Int, now: Long): Boolean {
+        // segurar o dedo parado por um instante tambem clica (uma vez por toque)
+        if (pid[i] != -1 && !moved[i] && !held[i] && now - tDown[i] >= 600L &&
+            hypot(lx[i] - sx[i], ly[i] - sy[i]) < 20f) { held[i] = true; clickUntil[i] = now + CLICK_MS }
+        return now < clickUntil[i]
+    }
     @Synchronized fun dragging(i: Int): Boolean = armed[i] && pid[i] != -1
 
     @Synchronized fun onTouch(ev: MotionEvent, w: Float, h: Float, now: Long) {
@@ -38,7 +44,7 @@ class FingerAim(private val yawRange: Float, private val pitchRange: Float) {
                 val k = ev.actionIndex
                 val x = ev.getX(k); val y = ev.getY(k)
                 val i = if (x < w / 2f) 0 else 1
-                if (pid[i] == -1) { pid[i] = ev.getPointerId(k); tDown[i] = now; armed[i] = false; moved[i] = false; sx[i] = x; sy[i] = y; lx[i] = x; ly[i] = y; used[i] = true }
+                if (pid[i] == -1) { pid[i] = ev.getPointerId(k); tDown[i] = now; armed[i] = false; moved[i] = false; held[i] = false; sx[i] = x; sy[i] = y; lx[i] = x; ly[i] = y; used[i] = true }
             }
             MotionEvent.ACTION_MOVE -> for (i in 0..1) {
                 if (pid[i] == -1) continue

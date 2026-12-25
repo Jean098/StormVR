@@ -331,6 +331,7 @@ class VrRoomActivity : Activity() {
     }
 
     override fun onPause() {
+        StormSound.stop()
         Choreographer.getInstance().removeFrameCallback(frameCb)
         stopAr()
         renderer.stopSensors()
