@@ -1615,7 +1615,7 @@ class VrRenderer(
             float fbm(vec2 p) {
                 float v = 0.0;
                 float a = 0.5;
-                for (int i = 0; i < 5; i++) {
+                for (int i = 0; i < 4; i++) {
                     v += a * noise(p);
                     p = vec2(1.6 * p.x + 1.2 * p.y, -1.2 * p.x + 1.6 * p.y);
                     a *= 0.5;
@@ -1626,7 +1626,7 @@ class VrRenderer(
             vec3 sky(vec3 d, float flash) {
                 float h = max(d.z, 0.0);
                 vec2 q = d.xy / (h + 0.18) * 1.4 + vec2(uTime * 0.05, uTime * 0.02);
-                float warp = fbm(q * 0.8 - uTime * 0.02);
+                float warp = noise(q * 0.9 - uTime * 0.02);
                 float c = fbm(q + warp * 1.6);
                 float low = smoothstep(0.38, 0.72, c);
                 vec3 col = mix(vec3(0.015, 0.022, 0.038), vec3(0.20, 0.24, 0.31), low);
@@ -1664,25 +1664,22 @@ class VrRenderer(
                     r.z = abs(r.z);
                     float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-d, n), 0.0), 4.0);
                     col = mix(vec3(0.006, 0.045, 0.062) * (1.0 + 1.6 * max(h, 0.0)), sky(r, flash) * 1.8 + vec3(0.02, 0.035, 0.05), fres);
-                    float foam = smoothstep(0.45, 0.90, h) * smoothstep(0.40, 0.75, fbm(p * 2.2 + uTime * 0.4));
+                    float foam = smoothstep(0.45, 0.90, h) * smoothstep(0.35, 0.75, noise(p * 3.0 + uTime * 0.4));
                     col = mix(col, vec3(0.45, 0.52, 0.58) * (1.0 + flash), foam * soften);
-                    col = mix(col, sky(normalize(vec3(d.xy, 0.01)), flash), smoothstep(12.0, 80.0, dist));
+                    col = mix(col, vec3(0.16, 0.19, 0.24) + flash * vec3(0.05, 0.06, 0.08), smoothstep(12.0, 80.0, dist));
                 } else {
                     col = sky(d, flash);
-                    float zig = (fbm(vec2(d.z * 9.0, uBolt * 50.0)) - 0.5) * 0.09;
+                    float zig = (noise(vec2(d.z * 30.0, uBolt * 50.0)) - 0.5) * 0.035;
                     float away = abs(fract(az - uBolt - zig + 0.5) - 0.5);
                     float on = step(d.z, 0.5) * clamp(flash, 0.0, 1.0);
                     col += (step(away, 0.0016) + 0.0015 / (away + 0.004) * 0.25) * on * vec3(0.85, 0.9, 1.3);
                 }
-                for (int k = 0; k < 2; k++) {
-                    float n = k == 0 ? 150.0 : 260.0;
-                    float x = (az + 0.5) * n + d.z * (k == 0 ? 5.0 : 8.0);
-                    float column = floor(x);
-                    float fall = fract(d.z * (k == 0 ? 3.0 : 5.0) + uTime * (2.2 + hash(vec2(column, 1.0))) + hash(vec2(column, 2.0)));
-                    float thin = 1.0 - smoothstep(0.04, 0.16, abs(fract(x) - 0.5));
-                    float drop = thin * smoothstep(0.65, 1.0, fall);
-                    col += drop * ((k == 0 ? 0.18 : 0.10) + 0.3 * flash) * vec3(0.7, 0.8, 1.0);
-                }
+                float x = (az + 0.5) * 110.0 + d.z * 5.0;
+                float column = floor(x);
+                float fall = fract(d.z * 2.5 + uTime * (1.9 + hash(vec2(column, 1.0))) + hash(vec2(column, 2.0)));
+                float thin = 1.0 - smoothstep(0.03, 0.11, abs(fract(x) - 0.5));
+                float drop = thin * smoothstep(0.73, 1.0, fall) * step(0.15, hash(vec2(column, 3.0)));
+                col += drop * (0.14 + 0.22 * flash) * vec3(0.7, 0.8, 1.0);
                 return col;
             }
 

@@ -33,6 +33,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -100,6 +101,9 @@ class VrRoomActivity : Activity() {
     private var vd: VirtualDisplay? = null
     private var pres: Presentation? = null
     private var web: WebView? = null
+    private var pageFull: View? = null                                   // video em tela cheia pedido pela pagina
+    private var pageFullCb: WebChromeClient.CustomViewCallback? = null
+    private var lastWebCrash = 0L
     private var browserDpi = 0
     @Volatile private var texSurface: Surface? = null
     private var widthIdx = 2
@@ -165,6 +169,31 @@ class VrRoomActivity : Activity() {
     private var sigKb = 0
 
     private var lastFrameNs = 0L
+
+    /** Guarda o erro quando o app fecha sozinho e mostra na proxima abertura, para dar para copiar. */
+    private fun showLastCrash() {
+        val p = getSharedPreferences("vrcrash", Context.MODE_PRIVATE)
+        val last = p.getString("last", null)
+        if (last != null) {
+            p.edit().remove("last").apply()
+            android.app.AlertDialog.Builder(this)
+                .setTitle("O app fechou da última vez")
+                .setMessage(last)
+                .setPositiveButton("Copiar") { _, _ ->
+                    (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("erro", last))
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
+        }
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        val app = applicationContext
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            app.getSharedPreferences("vrcrash", Context.MODE_PRIVATE).edit()
+                .putString("last", Log.getStackTraceString(e).take(2000)).commit()
+            prev?.uncaughtException(t, e)
+        }
+    }
 
     private fun loadPrefs() {
         val p = getSharedPreferences("vrroom", Context.MODE_PRIVATE)
@@ -264,6 +293,7 @@ class VrRoomActivity : Activity() {
         }
 
         loadPrefs()
+        showLastCrash()
         renderer = VrRenderer(this, state, ui) { s -> runOnUiThread { onTexSurface(s) } }
         glView = GLSurfaceView(this).apply {
             setOnTouchListener { _, ev -> if (vrMode && state.fullscreen) { forwardFullscreenTouch(ev); true } else if (vrMode && fingerCtl) { if (tvApp == TvApp.SABER || !screenGesture(ev)) fingerTouch(ev); true } else false }
@@ -359,6 +389,7 @@ class VrRoomActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (trackSession) { exitVr(); finish(); return }
+        if (pageFull != null) { hidePageFull(); return }
         if (vrMode) exitVr() else super.onBackPressed()
     }
 
@@ -793,7 +824,7 @@ class VrRoomActivity : Activity() {
         val saved = Bundle()
         val old = web
         val hadPage = old != null
-        val prevUrl = old?.url ?: homeUrl
+        val prevUrl = old?.url ?: currentUrl.ifEmpty { homeUrl }
         old?.saveState(saved)
         teardownBrowser()
 
@@ -827,7 +858,6 @@ class VrRoomActivity : Activity() {
                 displayZoomControls = false
             }
             w.setBackgroundColor(Color.WHITE)
-            w.webChromeClient = WebChromeClient()
             w.addJavascriptInterface(object {
                 @JavascriptInterface
                 fun onFocus(editable: Boolean) {
@@ -845,6 +875,16 @@ class VrRoomActivity : Activity() {
                     currentUrl = url
                 }
 
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    currentUrl = url                                     // o YouTube troca de video sem recarregar
+                }
+
+                // sem isto o Android fecha o app inteiro quando o navegador interno cai
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (view === web) runOnUiThread { rebuildAfterWebCrash(view) }
+                    return true
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
                     currentUrl = url
                     view.evaluateJavascript(HOOK_JS, null)
@@ -852,6 +892,16 @@ class VrRoomActivity : Activity() {
             }
             val box = FrameLayout(p.context)
             box.addView(w, FrameLayout.LayoutParams(-1, -1))
+            w.webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                    hidePageFull()
+                    pageFull = view; pageFullCb = callback
+                    view.setBackgroundColor(Color.BLACK)
+                    box.addView(view, FrameLayout.LayoutParams(-1, -1))
+                }
+
+                override fun onHideCustomView() { hidePageFull() }
+            }
             val home = TvHome(p.context) { app -> showTv(app) }
             box.addView(home, FrameLayout.LayoutParams(-1, -1))
             val moon = MoonlightPane(p.context, this)
@@ -889,7 +939,31 @@ class VrRoomActivity : Activity() {
         }
     }
 
+    private fun hidePageFull() {
+        val v = pageFull ?: return
+        val cb = pageFullCb
+        pageFull = null; pageFullCb = null
+        (v.parent as? ViewGroup)?.removeView(v)
+        try { cb?.onCustomViewHidden() } catch (_: Exception) {}
+    }
+
+    private fun rebuildAfterWebCrash(dead: WebView) {
+        if (dead !== web) return
+        val now = SystemClock.uptimeMillis()
+        if (lastWebCrash != 0L && now - lastWebCrash < 30_000L) currentUrl = homeUrl   // evita ficar caindo na mesma pagina
+        lastWebCrash = now
+        hidePageFull()
+        web = null
+        (dead.parent as? ViewGroup)?.removeView(dead)
+        try { dead.destroy() } catch (_: Exception) {}
+        teardownBrowser()
+        toast("O navegador caiu (provável falta de memória). Reabrindo a página.")
+        val s = texSurface ?: return
+        buildBrowser(s, dpiFor())
+    }
+
     private fun teardownBrowser() {
+        hidePageFull()
         try { tvMoon?.close() } catch (_: Exception) {}
         tvBox = null; tvHome = null; tvMoon = null; tvSaber = null; tvHomeBtn = null; tvApps = null
         try { pres?.dismiss() } catch (_: Exception) {}
@@ -1139,6 +1213,7 @@ class VrRoomActivity : Activity() {
     private var trackSession = false
 
     private fun showTv(app: Int) {
+        hidePageFull()
         val leaving = tvApp
         tvApp = app
         if (leaving == TvApp.MOONLIGHT && app != TvApp.MOONLIGHT) tvMoon?.close()
