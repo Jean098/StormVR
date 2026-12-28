@@ -411,7 +411,7 @@ class HandTracker(
                 if (avg >= avg0 * 0.85f) switchTo = if (usingGpu) Delegate.CPU else Delegate.GPU   // volta ao anterior
             }
             else -> {
-                if (avg > 26 && !autoHalf && !st.lite) autoHalf = true    // ainda pesado: metade da resolução
+                if (avg > 45 && !autoHalf && !st.lite) autoHalf = true    // ainda pesado: metade da resolução
             }
         }
     }

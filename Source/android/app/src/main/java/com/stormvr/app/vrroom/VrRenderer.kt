@@ -623,7 +623,7 @@ class VrRenderer(
     private val prevFbo = IntArray(1)
     private val prevPort = IntArray(4)
     private var seaProg = 0
-    private var seaPos = 0; private var seaVP = 0; private var seaTime = 0; private var seaFlash = 0; private var seaBolt = 0; private var seaNoise = 0
+    private var seaPos = 0; private var seaVP = 0; private var seaTime = 0; private var seaFlash = 0; private var seaBolt = 0; private var seaNoise = 0; private var seaRain = 0; private var rRain = 0
     private var seaVerts: FloatBuffer? = null
     private var seaIdx: java.nio.ShortBuffer? = null
     private var seaCount = 0
@@ -687,6 +687,8 @@ class VrRenderer(
         seaFlash = GLES20.glGetUniformLocation(seaProg, "uFlash")
         seaBolt = GLES20.glGetUniformLocation(seaProg, "uBolt")
         seaNoise = GLES20.glGetUniformLocation(seaProg, "uNoise")
+        seaRain = GLES20.glGetUniformLocation(seaProg, "uRain")
+        rRain = GLES20.glGetUniformLocation(roomProg, "uRain")
         buildSea()
         rVP = GLES20.glGetUniformLocation(roomProg, "uVP")
         rModel = GLES20.glGetUniformLocation(roomProg, "uModel")
@@ -712,6 +714,11 @@ class VrRenderer(
         bgSampler = GLES20.glGetUniformLocation(bgProg, "uTexture")
         bgReady = false
 
+        maskFbo = 0; maskTex = 0; maskW = 0; maskH = 0
+        rimProg = program(BLIT_VS, RIM_FS)
+        rimPos = GLES20.glGetAttribLocation(rimProg, "aPos")
+        rimTex = GLES20.glGetUniformLocation(rimProg, "uTex")
+        rimStep = GLES20.glGetUniformLocation(rimProg, "uStep")
         handProg = program(HAND_VS, HAND_FS)
         hTaper = GLES20.glGetUniformLocation(handProg, "uTaper")
         hPos = GLES20.glGetAttribLocation(handProg, "aPos")
@@ -1270,6 +1277,51 @@ class VrRenderer(
     private var lastBallNs = 0L
     private val palmIdx = intArrayOf(0, 1, 5, 0, 5, 9, 0, 9, 13, 0, 13, 17)
 
+    private var maskFbo = 0; private var maskTex = 0; private var maskW = 0; private var maskH = 0
+    private var rimProg = 0; private var rimPos = 0; private var rimTex = 0; private var rimStep = 0
+    private val handPrevFbo = IntArray(1)
+    private val handPrevPort = IntArray(4)
+
+    private fun bindMask(w: Int, h: Int): Boolean {
+        if (w < 16 || h < 16) return false
+        if (maskFbo != 0 && w == maskW && h == maskH) { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, maskFbo); return true }
+        if (maskFbo != 0) {
+            GLES20.glDeleteFramebuffers(1, intArrayOf(maskFbo), 0)
+            GLES20.glDeleteTextures(1, intArrayOf(maskTex), 0)
+        }
+        val id = IntArray(1)
+        GLES20.glGenTextures(1, id, 0); maskTex = id[0]
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+        GLES20.glGenFramebuffers(1, id, 0); maskFbo = id[0]
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, maskFbo)
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, maskTex, 0)
+        maskW = w; maskH = h
+        return true
+    }
+
+    private fun paintMask() {
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUseProgram(rimProg)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
+        GLES20.glUniform1i(rimTex, 0)
+        val px = maskH / 420f                                     // espessura do contorno
+        GLES20.glUniform2f(rimStep, px / maskW, px / maskH)
+        lensQuad.position(0)
+        GLES20.glVertexAttribPointer(rimPos, 2, GLES20.GL_FLOAT, false, 8, lensQuad)
+        GLES20.glEnableVertexAttribArray(rimPos)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(rimPos)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+    }
+
     private fun drawHands() {
         synchronized(st.handLock) {
             for (h in 0..1) {
@@ -1280,6 +1332,19 @@ class VrRenderer(
             }
         }
         if (!handOk[0] && !handOk[1]) return
+
+        // 1) a mao inteira vira uma mascara numa imagem a parte; 2) a mascara e pintada escura, com um fio claro na borda
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, handPrevFbo, 0)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, handPrevPort, 0)
+        val scissor = GLES20.glIsEnabled(GLES20.GL_SCISSOR_TEST)
+        if (!bindMask(handPrevPort[2], handPrevPort[3])) return
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glViewport(0, 0, maskW, maskH)
+        GLES20.glClearColor(0f, 0f, 0f, 0f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
 
         GLES20.glUseProgram(handProg)
         GLES20.glUniformMatrix4fv(hVP, 1, false, vp, 0)
@@ -1342,17 +1407,25 @@ class VrRenderer(
 
             // articulações (arredondam as dobras)
             for (i in 1 until 21) {
-                if (handPin[h] && (i == 4 || i == 8)) continue
-                if (i == 12 || i == 16 || i == 20) continue                  // pontas já arredondadas pelo afinamento do osso
+                if (i == 12 || i == 16 || i == 20) continue
                 drawSphere(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], jointR[i] * 1.06f)
             }
+            // um pedaco de punho, para a mao nao terminar cortada
+            val wx = p[0] - p[27]; val wy = p[1] - p[28]; val wz = p[2] - p[29]
+            drawBone(p[0], p[1], p[2], p[0] + wx * 0.55f, p[1] + wy * 0.55f, p[2] + wz * 0.55f, 0.027f, 0.029f)
+        }
 
-            // pontas verdes quando pinçando
-            if (handPin[h]) {
-                GLES20.glUniform4fv(hColor, 1, cPinch, 0)
-                drawSphere(p[12], p[13], p[14], jointR[4] * 1.25f)
-                drawSphere(p[24], p[25], p[26], jointR[8] * 1.25f)
-            }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, handPrevFbo[0])
+        GLES20.glViewport(handPrevPort[0], handPrevPort[1], handPrevPort[2], handPrevPort[3])
+        if (scissor) GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        paintMask()
+
+        GLES20.glUseProgram(handProg)
+        GLES20.glEnableVertexAttribArray(hPos)
+        GLES20.glEnableVertexAttribArray(hNrm)
+        for (h in 0..1) {
+            if (!handOk[h]) continue
+            val p = handCopy[h]
             // bolinha = cursor: o objeto que ela cobre (visto do seu olho) é o selecionado
             if (st.handLasers) {
                 // a bolinha fica SEMPRE no meio da pinça real (mesmos dados que desenham os dedos)
@@ -1610,6 +1683,7 @@ class VrRenderer(
         GLES20.glUniform1f(seaFlash, flash)
         GLES20.glUniform1f(seaBolt, bolt)
         GLES20.glUniform1i(seaNoise, 3)
+        GLES20.glUniform1f(seaRain, st.rainAmount)
         GLES20.glEnableVertexAttribArray(seaPos)
         GLES20.glVertexAttribPointer(seaPos, 2, GLES20.GL_FLOAT, false, 8, v)
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, seaCount, GLES20.GL_UNSIGNED_SHORT, ix)
@@ -1679,6 +1753,8 @@ class VrRenderer(
         val time = (android.os.SystemClock.elapsedRealtime() % 600000L) / 1000f
         GLES20.glUniform1f(rTime, time)
         GLES20.glUniform1f(rSceneLight, st.sceneLight)
+        GLES20.glUniform1f(rRain, st.rainAmount)
+        StormSound.rain = st.rainAmount
         val cycle = (android.os.SystemClock.elapsedRealtime() % StormSound.CYCLE_MS) / 1000f
         var flash = 0f
         var bolt = 0f
@@ -1792,6 +1868,7 @@ class VrRenderer(
             uniform float uTime;
             uniform float uFlash;
             uniform float uBolt;
+            uniform float uRain;
             uniform sampler2D uNoise;
 
             float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -1854,7 +1931,7 @@ class VrRenderer(
                 float column = floor(x);
                 float fall = fract(d.z * 3.0 + uTime * (2.3 + hash(vec2(column, 1.0))) + hash(vec2(column, 2.0)));
                 float thin = 1.0 - smoothstep(0.03, 0.12, abs(fract(x) - 0.5));
-                return thin * smoothstep(0.72, 1.0, fall) * step(0.30, hash(vec2(column, 3.0))) * (0.085 + 0.20 * uFlash);
+                return thin * smoothstep(0.72, 1.0, fall) * step(1.0 - min(0.7 * uRain, 1.0), hash(vec2(column, 3.0))) * (0.085 + 0.20 * uFlash) * min(uRain, 1.5);
             }
 
             vec3 skyFull(vec3 d) {
@@ -1983,6 +2060,31 @@ class VrRenderer(
             uniform float uSceneLight;
             varying vec2 vUV;
             void main() { gl_FragColor = vec4(texture2D(uTex, vUV).rgb * uSceneLight, 1.0); }
+        """
+
+        private const val RIM_FS = """
+            precision mediump float;
+            uniform sampler2D uTex;
+            uniform vec2 uStep;
+            varying vec2 vUV;
+            void main() {
+                float c = texture2D(uTex, vUV).a;
+                float a = texture2D(uTex, vUV + vec2(uStep.x, 0.0)).a;
+                float b = texture2D(uTex, vUV - vec2(uStep.x, 0.0)).a;
+                float d = texture2D(uTex, vUV + vec2(0.0, uStep.y)).a;
+                float e = texture2D(uTex, vUV - vec2(0.0, uStep.y)).a;
+                float f = texture2D(uTex, vUV + uStep * 0.71).a;
+                float g = texture2D(uTex, vUV - uStep * 0.71).a;
+                float h = texture2D(uTex, vUV + vec2(uStep.x, -uStep.y) * 0.71).a;
+                float i = texture2D(uTex, vUV + vec2(-uStep.x, uStep.y) * 0.71).a;
+                float most = max(max(max(a, b), max(d, e)), max(max(f, g), max(h, i)));
+                float least = min(min(min(a, b), min(d, e)), min(min(f, g), min(h, i)));
+                float edge = clamp(most - least, 0.0, 1.0);
+                vec3 col = mix(vec3(0.07, 0.075, 0.085), vec3(0.78, 0.80, 0.83), edge);
+                float alpha = max(c * 0.68, edge * 0.85);
+                if (alpha < 0.01) discard;
+                gl_FragColor = vec4(col, alpha);
+            }
         """
 
         // ----- sala procedural -----

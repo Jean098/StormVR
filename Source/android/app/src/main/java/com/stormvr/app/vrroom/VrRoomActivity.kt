@@ -225,6 +225,9 @@ class VrRoomActivity : Activity() {
         state.imuPos = p.getBoolean("imupos", true)
         state.handMaxFps = p.getInt("handfps", 30).coerceIn(10, 60)
         state.scrAz = p.getFloat("scraz", 0f).coerceIn(-180f, 180f)
+        state.rainAmount = p.getFloat("rain", 1f).coerceIn(0f, 2f)
+        state.handsOn = p.getBoolean("handson", true)
+        state.twoHands = p.getBoolean("twohands", true)
         state.sceneLight = p.getFloat("scenelight", 1f).coerceIn(0.1f, 2.2f)
         state.width = p.getFloat("scrwidth", state.width).coerceIn(1.2f, 7.5f)
         state.scrEl = p.getFloat("screl", 0f).coerceIn(-80f, 80f)
@@ -256,7 +259,7 @@ class VrRoomActivity : Activity() {
             .putFloat("dscrw", state.dotsScreenW).putFloat("dscrh", state.dotsScreenH)
             .putBoolean("imupos", state.imuPos)
             .putInt("handfps", state.handMaxFps)
-            .putFloat("scraz", state.scrAz).putFloat("screl", state.scrEl).putFloat("scrwidth", state.width).putFloat("scenelight", state.sceneLight)
+            .putFloat("scraz", state.scrAz).putFloat("screl", state.scrEl).putFloat("scrwidth", state.width).putFloat("scenelight", state.sceneLight).putFloat("rain", state.rainAmount).putBoolean("handson", state.handsOn).putBoolean("twohands", state.twoHands)
             .putFloat("scryaw", state.scrYaw).putFloat("scrpitch", state.scrPitch).putFloat("scrroll", state.scrRoll)
             .apply()
     }
@@ -453,7 +456,7 @@ class VrRoomActivity : Activity() {
             text = "Rastreamento de mãos"
             isChecked = state.handsOn
             setTextColor(Color.WHITE)
-            setOnCheckedChangeListener { _, c -> state.handsOn = c }
+            setOnCheckedChangeListener { _, c -> state.handsOn = c; savePrefs() }
         }
         val hlaserBox = CheckBox(this).apply {
             text = "Ponteiro das mãos (bolinha na pinça)"
@@ -463,9 +466,9 @@ class VrRoomActivity : Activity() {
         }
         val twoBox = CheckBox(this).apply {
             text = "Rastrear as duas mãos (mais pesado; desmarcado = 1 mão, mais fluido)"
-            isChecked = false
+            isChecked = state.twoHands
             setTextColor(Color.WHITE)
-            setOnCheckedChangeListener { _, c -> state.twoHands = c }
+            setOnCheckedChangeListener { _, c -> state.twoHands = c; savePrefs() }
         }
         val liteBox = CheckBox(this).apply {
             text = "Modo leve (menos detalhes e resolução, mais FPS)"
@@ -2313,6 +2316,12 @@ class VrRoomActivity : Activity() {
         toast("Brilho do cenário: ${(state.sceneLight * 100).toInt()}%")
     }
 
+    private fun stepRain(d: Float) {
+        state.rainAmount = (state.rainAmount + d).coerceIn(0f, 2f)
+        savePrefs()
+        toast(if (state.rainAmount == 0f) "Chuva desligada" else "Chuva: ${(state.rainAmount * 100).toInt()}%")
+    }
+
     private fun toolbarAction(id: Int) {
         ui.tbFlash = id
         tbFlashUntil = SystemClock.uptimeMillis() + 130
@@ -2324,6 +2333,8 @@ class VrRoomActivity : Activity() {
             VrUi.B_TVHOME -> { setScreenHidden(false); showTv(TvApp.HOME) }                               // Home = tela inicial da telona (reabre a tela)
             VrUi.B_HIDE -> setScreenHidden(!state.screenHidden)
             VrUi.B_MENU -> ui.setMenu(!ui.menuOpen)
+            VrUi.B_RAIN_LESS -> stepRain(-0.25f)
+            VrUi.B_RAIN_MORE -> stepRain(0.25f)
             VrUi.B_DIM -> stepLight(-1)
             VrUi.B_BRIGHT -> stepLight(+1)
             VrUi.B_URL -> {
@@ -2345,12 +2356,14 @@ class VrRoomActivity : Activity() {
             }
             VrUi.B_HANDS -> {
                 state.handsOn = !state.handsOn
+                savePrefs()
                 stopAr()
                 startAr()
             }
             VrUi.B_HLASER -> state.handLasers = !state.handLasers
             VrUi.B_TWO -> {
                 state.twoHands = !state.twoHands
+                savePrefs()
                 tracker?.wantHands = if (state.twoHands) 2 else 1      // o rastreador se recria sozinho
             }
             VrUi.B_LITE -> {
