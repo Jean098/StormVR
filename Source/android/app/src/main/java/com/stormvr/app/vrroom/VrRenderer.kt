@@ -617,6 +617,11 @@ class VrRenderer(
     // programa da sala (procedural)
     private var roomProg = 0
     private var noiseTex = 0
+    // ceu e mar sao desenhados com metade da largura e da altura (1/4 dos pixels) e depois ampliados
+    private var backFbo = 0; private var backTex = 0; private var backDepth = 0; private var backW = 0; private var backH = 0
+    private var blitProg = 0; private var blitPos = 0; private var blitTex = 0
+    private val prevFbo = IntArray(1)
+    private val prevPort = IntArray(4)
     private var seaProg = 0
     private var seaPos = 0; private var seaVP = 0; private var seaTime = 0; private var seaFlash = 0; private var seaBolt = 0; private var seaNoise = 0
     private var seaVerts: FloatBuffer? = null
@@ -669,6 +674,10 @@ class VrRenderer(
         rPos = GLES20.glGetAttribLocation(roomProg, "aPos")
         rNoise = GLES20.glGetUniformLocation(roomProg, "uNoise")
         noiseTex = buildNoise()
+        backFbo = 0; backTex = 0; backDepth = 0; backW = 0; backH = 0
+        blitProg = program(BLIT_VS, BLIT_FS)
+        blitPos = GLES20.glGetAttribLocation(blitProg, "aPos")
+        blitTex = GLES20.glGetUniformLocation(blitProg, "uTex")
         seaProg = program(SEA_VS, FS_PREC + STORM_LIB + SEA_MAIN)
         seaPos = GLES20.glGetAttribLocation(seaProg, "aPos")
         seaVP = GLES20.glGetUniformLocation(seaProg, "uVP")
@@ -851,7 +860,12 @@ class VrRenderer(
     private val hRender = Array(2) { FloatArray(63) }
     private val hRenderInit = BooleanArray(2)
 
+    private var lastDrawNs = 0L
+
     override fun onDrawFrame(gl: GL10?) {
+        val wait = 15_000_000L - (System.nanoTime() - lastDrawNs)         // no maximo ~60 quadros por segundo
+        if (wait > 1_000_000L) try { Thread.sleep(wait / 1_000_000L) } catch (_: InterruptedException) {}
+        lastDrawNs = System.nanoTime()
         if (st.trackOnly) {                                   // "Iniciar rastreamento": só sensores/ARCore/mãos, sem desenhar a sala
             if (frameAvailable.getAndSet(false)) surfaceTex?.updateTexImage()
             updateHead()
@@ -1562,8 +1576,8 @@ class VrRenderer(
 
     /** Disco em volta do usuario, com mais pontos perto e menos longe. */
     private fun buildSea() {
-        val na = 192
-        val nr = 96
+        val na = 128
+        val nr = 72
         val v = ByteBuffer.allocateDirect((na + 1) * (nr + 1) * 8).order(ByteOrder.nativeOrder()).asFloatBuffer()
         for (j in 0..nr) {
             val t = j.toFloat() / nr
@@ -1601,6 +1615,58 @@ class VrRenderer(
         GLES20.glUseProgram(roomProg)
     }
 
+    private fun bindBack(w: Int, h: Int): Boolean {
+        if (w < 16 || h < 16) return false
+        if (w != backW || h != backH || backFbo == 0) {
+            if (backFbo != 0) {
+                GLES20.glDeleteFramebuffers(1, intArrayOf(backFbo), 0)
+                GLES20.glDeleteTextures(1, intArrayOf(backTex), 0)
+                GLES20.glDeleteRenderbuffers(1, intArrayOf(backDepth), 0)
+            }
+            val id = IntArray(1)
+            GLES20.glGenTextures(1, id, 0); backTex = id[0]
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, backTex)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glGenRenderbuffers(1, id, 0); backDepth = id[0]
+            GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, backDepth)
+            GLES20.glRenderbufferStorage(GLES20.GL_RENDERBUFFER, GLES20.GL_DEPTH_COMPONENT16, w, h)
+            GLES20.glGenFramebuffers(1, id, 0); backFbo = id[0]
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, backFbo)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, backTex, 0)
+            GLES20.glFramebufferRenderbuffer(GLES20.GL_FRAMEBUFFER, GLES20.GL_DEPTH_ATTACHMENT, GLES20.GL_RENDERBUFFER, backDepth)
+            val ok = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+            backW = w; backH = h
+            if (!ok) { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFbo[0]); backW = 0; return false }
+            return true
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, backFbo)
+        return true
+    }
+
+    private fun blitBack() {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDepthMask(false)
+        GLES20.glUseProgram(blitProg)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, backTex)
+        GLES20.glUniform1i(blitTex, 0)
+        lensQuad.position(0)
+        GLES20.glVertexAttribPointer(blitPos, 2, GLES20.GL_FLOAT, false, 8, lensQuad)
+        GLES20.glEnableVertexAttribArray(blitPos)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(blitPos)
+        GLES20.glDepthMask(true)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glUseProgram(roomProg)
+    }
+
     private fun drawRoom() {
         GLES20.glUseProgram(roomProg)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
@@ -1621,6 +1687,16 @@ class VrRenderer(
         }
         GLES20.glUniform1f(rFlash, flash)
         GLES20.glUniform1f(rBolt, bolt)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevPort, 0)
+        val scissor = GLES20.glIsEnabled(GLES20.GL_SCISSOR_TEST)
+        val small = bindBack(prevPort[2] / 2, prevPort[3] / 2)
+        if (small) {
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glViewport(0, 0, backW, backH)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        }
+        GLES20.glUseProgram(roomProg)
         GLES20.glDepthMask(false)          // o ceu fica sempre atras do mar
         val far = 22f                       // longe o bastante para nao parecer uma caixa em volta
         val side = 2f * far
@@ -1638,6 +1714,12 @@ class VrRenderer(
         quadRoom(cDark, 9f, side, side)
         GLES20.glDepthMask(true)
         drawSea(time, flash, bolt)
+        if (small) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFbo[0])
+            GLES20.glViewport(prevPort[0], prevPort[1], prevPort[2], prevPort[3])
+            if (scissor) GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+            blitBack()
+        }
         drawBed()
     }
 
@@ -1723,7 +1805,7 @@ class VrRenderer(
             float fbm(vec2 p) {
                 float v = 0.0;
                 float a = 0.5;
-                for (int i = 0; i < 5; i++) {
+                for (int i = 0; i < 4; i++) {
                     v += a * noise(p);
                     p = vec2(1.6 * p.x + 1.2 * p.y, -1.2 * p.x + 1.6 * p.y);
                     a *= 0.5;
@@ -1871,6 +1953,18 @@ class VrRenderer(
             #else
             precision mediump float;
             #endif
+        """
+
+        private const val BLIT_VS = """
+            attribute vec2 aPos;
+            varying vec2 vUV;
+            void main() { vUV = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }
+        """
+        private const val BLIT_FS = """
+            precision mediump float;
+            uniform sampler2D uTex;
+            varying vec2 vUV;
+            void main() { gl_FragColor = texture2D(uTex, vUV); }
         """
 
         // ----- sala procedural -----

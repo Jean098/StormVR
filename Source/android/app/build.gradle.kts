@@ -15,7 +15,10 @@ android {
         versionName = "0.4.0"
     }
     buildTypes {
-        debug { applicationIdSuffix = ".tempestade" }
+        debug {
+            applicationIdSuffix = ".tempestade"
+            isDebuggable = false          // app "depuravel" roda bem mais lento e esquenta mais
+        }
         release { isMinifyEnabled = false }
     }
     compileOptions {

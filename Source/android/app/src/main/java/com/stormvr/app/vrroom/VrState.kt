@@ -38,8 +38,8 @@ class Geom {
 /** Estado compartilhado entre a UI (main thread) e a thread GL. Mundo: X direita, Y frente, Z cima. */
 class VrState {
     companion object {
-        const val TEX_W = 1600      // resolução do display virtual do navegador
-        const val TEX_H = 900
+        const val TEX_W = 1280      // resolução do display virtual do navegador
+        const val TEX_H = 720
         const val TB_W = 3000       // textura da barra de ferramentas
         const val TB_H = 120
         const val KB_W = 1400       // textura do teclado
@@ -55,7 +55,7 @@ class VrState {
     @Volatile var curved = true
     @Volatile var sixDof = true
     @Volatile var arState = 0       // 0 desligado, 1 procurando, 2 rastreando
-    @Volatile var handsOn = true     // rastreamento de mãos
+    @Volatile var handsOn = false    // rastreamento de mãos
     @Volatile var handLasers = true  // lasers saindo das mãos
     @Volatile var handState = 0      // 0 off, 1 carregando modelo, 2 procurando mãos, 3 rastreando
     @Volatile var passthrough = false // modo câmera: sem sala, mostra a imagem da câmera

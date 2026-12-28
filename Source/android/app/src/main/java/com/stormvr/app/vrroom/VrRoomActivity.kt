@@ -76,6 +76,9 @@ class VrRoomActivity : Activity() {
                 "Chrome/124.0.0.0 Safari/537.36"
         /** Largura da página em pixels CSS (menor = zoom maior). */
         private val WIDTHS = intArrayOf(960, 1100, 1280, 1440, 1600, 1920)
+        // o S22 (Snapdragon) nao decodifica AV1 no chip: sem isto o YouTube pode mandar AV1 e esquentar o celular
+        private const val LIGHT_JS = "(function(){var M=window.MediaSource;if(!M||M.__light)return;M.__light=1;" +
+            "var f=M.isTypeSupported.bind(M);M.isTypeSupported=function(t){return /av01/i.test(t)?false:f(t)};})()"
         private const val HOOK_JS = "(function(){if(window.__vrHook)return;window.__vrHook=1;" +
             "function ed(t){if(!t)return false;var n=(t.tagName||'').toLowerCase();" +
             "return n==='textarea'||(n==='input'&&!/^(button|checkbox|radio|submit|reset|file|image|range|color)$/i.test(t.type||'text'))||t.isContentEditable;}" +
@@ -447,7 +450,7 @@ class VrRoomActivity : Activity() {
         }
         val handsBox = CheckBox(this).apply {
             text = "Rastreamento de mãos"
-            isChecked = true
+            isChecked = state.handsOn
             setTextColor(Color.WHITE)
             setOnCheckedChangeListener { _, c -> state.handsOn = c }
         }
@@ -873,6 +876,7 @@ class VrRoomActivity : Activity() {
             w.webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     currentUrl = url
+                    view.evaluateJavascript(LIGHT_JS, null)
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -1021,6 +1025,7 @@ class VrRoomActivity : Activity() {
         glView.visibility = View.VISIBLE
         glView.post { applyLite(); updateSepFrac() }
         applyImmersive(true)
+        window.attributes = window.attributes.apply { preferredRefreshRate = 60f }      // tela a 60 Hz: esquenta bem menos
         state.recenter = true
         if (!fullscreen) {
             startHub()
