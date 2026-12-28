@@ -1915,6 +1915,9 @@ class VrRenderer(
                 s += dir * (a * k * cos(ph) * (1.0 + 0.6 * sin(ph)));
             }
 
+            // ruido de duas camadas, a segunda girada
+            float soft2(vec2 p) { return noise(p) * 0.65 + noise(mat2(1.6, 1.2, -1.2, 1.6) * p + 5.3) * 0.35; }
+
             void main() {
                 float dist = length(vW.xy);
                 vec3 d = normalize(vW);
@@ -1927,8 +1930,8 @@ class VrRenderer(
                 slopeOf(vP, vec2(0.62, -0.785), 1.9, 0.050, dist, s);
                 float fine = 1.0 / (1.0 + dist * 0.07);
                 s += (tex(vP * 0.85 + vec2(uTime * 0.35, uTime * 0.55)).gb - 0.5) * 0.55 * fine;
-                s += (tex(vP * 2.3 - vec2(uTime * 0.6, -uTime * 0.4)).gb - 0.5) * 0.42 * fine;
-                s += (tex(vP * 6.0 + vec2(uTime * 0.9, uTime * 0.3)).gb - 0.5) * 0.24 * fine * fine;
+                s += (tex(mat2(0.80, 0.60, -0.60, 0.80) * vP * 2.3 - vec2(uTime * 0.6, -uTime * 0.4)).gb - 0.5) * 0.42 * fine;
+                s += (tex(mat2(0.28, 0.96, -0.96, 0.28) * vP * 6.0 + vec2(uTime * 0.9, uTime * 0.3)).gb - 0.5) * 0.24 * fine * fine;
                 vec3 n = normalize(vec3(-s, 1.0));
                 float facing = clamp(dot(-d, n), 0.0, 1.0);
                 float fres = 0.03 + 0.97 * pow(1.0 - facing, 4.0);
@@ -1940,8 +1943,18 @@ class VrRenderer(
                 vec3 deep = vec3(0.016, 0.019, 0.025) + max(vH, 0.0) * vec3(0.022, 0.026, 0.032);
                 vec3 col = mix(deep, mirror * 1.25, clamp(fres + 0.05, 0.0, 1.0));
                 col += pow(max(dot(r, normalize(vec3(-0.12, 0.993, 0.14))), 0.0), 40.0) * vec3(0.30, 0.31, 0.33);
-                float foam = smoothstep(0.55, 1.15, vH + 0.35 * noise(vP * 1.3)) * smoothstep(0.35, 0.80, noise(vP * 4.5 + uTime * 0.3));
-                col = mix(col, vec3(0.34, 0.36, 0.39) * (1.0 + uFlash), foam * fine * 1.6);
+                // espuma so no alto das ondas, borbulhada: mancha grande que se desfaz em graos finos, sem redemoinhos
+                mat2 turn = mat2(0.80, 0.60, -0.60, 0.80);
+                vec2 q = turn * vP + (tex(vP * 1.1 + uTime * 0.12).gb - 0.5) * 0.7;
+                float patch = soft2(q * vec2(0.9, 1.8) + uTime * 0.10);
+                float grain = soft2(turn * q * 7.0 - uTime * 0.35);
+                float bubbles = soft2(q * 15.0 + uTime * 0.5);
+                float crest = smoothstep(0.08, 0.95, vH + (patch - 0.5) * 1.3);
+                float froth = smoothstep(0.34, 0.70, mix(0.5, grain * 0.65 + bubbles * 0.35, fine) + (patch - 0.5) * 0.5);
+                float foam = crest * froth * (0.45 + 0.8 * smoothstep(0.35, 0.65, patch));
+                // restos de espuma espalhados pela agua, bem fracos
+                foam += 0.22 * smoothstep(0.60, 0.82, patch) * froth * fine;
+                col = mix(col, vec3(0.54, 0.57, 0.61) * (1.0 + uFlash), clamp(foam, 0.0, 0.9) / (1.0 + dist * 0.05));
                 col = mix(col, haze(d, uFlash), smoothstep(14.0, 52.0, dist));
                 gl_FragColor = vec4(col + rain(d), 1.0);
             }
