@@ -616,6 +616,8 @@ class VrRenderer(
 
     // programa da sala (procedural)
     private var roomProg = 0
+    private var noiseTex = 0
+    private var rNoise = 0
     private var rPos = 0; private var rVP = 0; private var rModel = 0; private var rColor = 0
     private var rMode = 0; private var rScale = 0; private var rLight = 0; private var rLite = 0; private var rTime = 0; private var rFlash = 0; private var rBolt = 0
 
@@ -660,6 +662,8 @@ class VrRenderer(
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         roomProg = program(ROOM_VS, ROOM_FS)
         rPos = GLES20.glGetAttribLocation(roomProg, "aPos")
+        rNoise = GLES20.glGetUniformLocation(roomProg, "uNoise")
+        noiseTex = buildNoise()
         rVP = GLES20.glGetUniformLocation(roomProg, "uVP")
         rModel = GLES20.glGetUniformLocation(roomProg, "uModel")
         rColor = GLES20.glGetUniformLocation(roomProg, "uColor")
@@ -1016,6 +1020,49 @@ class VrRenderer(
         out[0] = w / n; out[1] = x / n; out[2] = y / n; out[3] = z / n
     }
 
+    private val touchLock = Any()
+    private val touchVp = Array(2) { FloatArray(16) }
+    private val touchPort = Array(2) { IntArray(4) }
+    @Volatile private var touchStereo = false
+
+    /** Ponto tocado na tela (u,v de 0 a 1, origem no canto de cima) -> raio no mundo, no olho em que se tocou. */
+    fun touchRay(u: Float, v: Float, o: FloatArray, d: FloatArray): Boolean {
+        val inv = FloatArray(16)
+        var px = u * width
+        var py = (1f - v) * height
+        val ndcX: Float
+        val ndcY: Float
+        synchronized(touchLock) {
+            val eye = if (touchStereo && u >= 0.5f) 1 else 0
+            if (touchStereo && lensFbo != 0 && (st.k1 > 0.005f || st.k2 > 0.005f)) {     // mesma conta do shader da lente
+                var ex = (u - eye * 0.5f) * 2f + (if (eye == 0) 1f else -1f) * st.sepOffFrac * 2f
+                val ey = 1f - v
+                val qx = (ex - 0.5f) * 2f * ((width / 2f) / height)
+                val qy = (ey - 0.5f) * 2f
+                val r2 = qx * qx + qy * qy
+                val sc = 1f + st.k1 * r2 + st.k2 * r2 * r2
+                ex = 0.5f + (ex - 0.5f) * sc
+                px = (ex * 0.5f + eye * 0.5f) * width
+                py = (0.5f + (ey - 0.5f) * sc) * height
+            }
+            val p = touchPort[eye]
+            if (p[2] <= 0 || p[3] <= 0) return false
+            ndcX = (px - p[0]) / p[2] * 2f - 1f
+            ndcY = (py - p[1]) / p[3] * 2f - 1f
+            if (!Matrix.invertM(inv, 0, touchVp[eye], 0)) return false
+        }
+        val a = FloatArray(4)
+        val b = FloatArray(4)
+        Matrix.multiplyMV(a, 0, inv, 0, floatArrayOf(ndcX, ndcY, -1f, 1f), 0)
+        Matrix.multiplyMV(b, 0, inv, 0, floatArrayOf(ndcX, ndcY, 1f, 1f), 0)
+        if (a[3] == 0f || b[3] == 0f) return false
+        for (k in 0..2) { o[k] = a[k] / a[3]; d[k] = b[k] / b[3] - o[k] }
+        val len = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        if (len < 1e-6f) return false
+        for (k in 0..2) d[k] /= len
+        return true
+    }
+
     private fun renderEye(x: Int, y: Int, w: Int, h: Int, shift: Float, fov: Float) {
         GLES20.glViewport(x, y, w, h)
         if (st.passthrough && bgReady) System.arraycopy(arProj, 0, proj, 0, 16)
@@ -1024,6 +1071,12 @@ class VrRenderer(
         tr[12] = shift
         Matrix.multiplyMM(eyeView, 0, tr, 0, view, 0)
         Matrix.multiplyMM(vp, 0, proj, 0, eyeView, 0)
+        synchronized(touchLock) {
+            val e = if (curEye == 1) 1 else 0
+            System.arraycopy(vp, 0, touchVp[e], 0, 16)
+            touchPort[e][0] = x; touchPort[e][1] = y; touchPort[e][2] = w; touchPort[e][3] = h
+            touchStereo = curEye >= 0
+        }
         drawScene()
     }
 
@@ -1477,8 +1530,28 @@ class VrRenderer(
     }
 
     // Cenario de tempestade: a caixa em volta so serve de "tela"; o desenho usa a direcao do olhar.
+    private fun buildNoise(): Int {
+        val rnd = java.util.Random(7L)
+        val bytes = ByteArray(256 * 256 * 4).also { rnd.nextBytes(it) }
+        val buf = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+        buf.put(bytes); buf.position(0)
+        val id = IntArray(1)
+        GLES20.glGenTextures(1, id, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 256, 256, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        return id[0]
+    }
+
     private fun drawRoom() {
         GLES20.glUseProgram(roomProg)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTex)
+        GLES20.glUniform1i(rNoise, 3)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1f(rTime, (android.os.SystemClock.elapsedRealtime() % 600000L) / 1000f)
         val cycle = (android.os.SystemClock.elapsedRealtime() % StormSound.CYCLE_MS) / 1000f
         var flash = 0f
@@ -1492,21 +1565,20 @@ class VrRenderer(
         }
         GLES20.glUniform1f(rFlash, flash)
         GLES20.glUniform1f(rBolt, bolt)
-        val midZ = (floorZ + ceilZ) / 2
-        val hZ = ceilZ - floorZ
-
-        basis(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, floorZ, 10f, 10f)
-        quadRoom(cDark, 10f, 10f, 10f)
-        basis(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, -1f, 0f, 0f, ceilZ, 10f, 10f)
-        quadRoom(cDark, 9f, 10f, 10f)
-        basis(1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f, 0f, 5f, midZ, 10f, hZ)
-        quadRoom(cDark, 9f, 10f, hZ)
-        basis(1f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, 0f, -5f, midZ, 10f, hZ)
-        quadRoom(cDark, 9f, 10f, hZ)
-        basis(0f, 1f, 0f, 0f, 0f, 1f, -1f, 0f, 0f, 5f, 0f, midZ, 10f, hZ)
-        quadRoom(cDark, 9f, 10f, hZ)
-        basis(0f, 1f, 0f, 0f, 0f, 1f, 1f, 0f, 0f, -5f, 0f, midZ, 10f, hZ)
-        quadRoom(cDark, 9f, 10f, hZ)
+        val far = 22f                       // longe o bastante para nao parecer uma caixa em volta
+        val side = 2f * far
+        basis(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, -far, side, side)
+        quadRoom(cDark, 10f, side, side)
+        basis(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, -1f, 0f, 0f, far, side, side)
+        quadRoom(cDark, 9f, side, side)
+        basis(1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f, 0f, far, 0f, side, side)
+        quadRoom(cDark, 9f, side, side)
+        basis(1f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, 0f, -far, 0f, side, side)
+        quadRoom(cDark, 9f, side, side)
+        basis(0f, 1f, 0f, 0f, 0f, 1f, -1f, 0f, 0f, far, 0f, 0f, side, side)
+        quadRoom(cDark, 9f, side, side)
+        basis(0f, 1f, 0f, 0f, 0f, 1f, 1f, 0f, 0f, -far, 0f, 0f, side, side)
+        quadRoom(cDark, 9f, side, side)
         drawBed()
     }
 
@@ -1599,23 +1671,26 @@ class VrRenderer(
             uniform float uTime;
             uniform float uFlash;
             uniform float uBolt;
+            uniform sampler2D uNoise;
             varying vec2 vPos;
             varying vec3 vW;
 
             float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
-            float noise(vec2 p) {
+            // ruido lido de textura: muito mais leve que calcular seno por pixel, e sem os "quadrados" no celular
+            vec4 tex(vec2 p) {
                 vec2 i = floor(p);
                 vec2 f = fract(p);
                 f = f * f * (3.0 - 2.0 * f);
-                return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-                           mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+                return texture2D(uNoise, (i + f + 0.5) / 256.0);
             }
+
+            float noise(vec2 p) { return tex(p).r; }
 
             float fbm(vec2 p) {
                 float v = 0.0;
                 float a = 0.5;
-                for (int i = 0; i < 4; i++) {
+                for (int i = 0; i < 5; i++) {
                     v += a * noise(p);
                     p = vec2(1.6 * p.x + 1.2 * p.y, -1.2 * p.x + 1.6 * p.y);
                     a *= 0.5;
@@ -1623,29 +1698,68 @@ class VrRenderer(
                 return v;
             }
 
-            vec3 sky(vec3 d, float flash) {
-                float h = max(d.z, 0.0);
-                vec2 q = d.xy / (h + 0.18) * 1.4 + vec2(uTime * 0.05, uTime * 0.02);
-                float warp = noise(q * 0.9 - uTime * 0.02);
-                float c = fbm(q + warp * 1.6);
-                float low = smoothstep(0.38, 0.72, c);
-                vec3 col = mix(vec3(0.015, 0.022, 0.038), vec3(0.20, 0.24, 0.31), low);
-                col += smoothstep(0.62, 0.85, c) * vec3(0.10, 0.11, 0.13);
-                col = mix(vec3(0.16, 0.19, 0.24), col, smoothstep(0.0, 0.22, h));
-                vec2 bd = vec2(sin(uBolt * 6.2831853), cos(uBolt * 6.2831853));
-                float near = pow(max(dot(normalize(d.xy + vec2(0.0001)), bd), 0.0), 6.0);
-                col += flash * (0.10 + 0.9 * low * c) * (0.25 + 0.75 * near) * vec3(0.75, 0.82, 1.0);
-                return col;
+            // cor da neblina no horizonte: ceu e mar terminam nela, entao nao existe linha de "fim"
+            vec3 haze(vec3 d, float flash) {
+                float m = max(dot(normalize(d.xy + vec2(0.0001)), vec2(0.0, 1.0)), 0.0);
+                return vec3(0.075, 0.100, 0.145) + pow(m, 5.0) * vec3(0.07, 0.085, 0.11) + flash * vec3(0.16, 0.18, 0.25);
             }
 
-            float waveHeight(vec2 p) {
-                float t = uTime;
-                float h = 0.30 * sin(dot(p, vec2(0.32, 0.55)) + t * 1.3);
-                h += 0.18 * sin(dot(p, vec2(-0.75, 0.42)) + t * 1.7);
-                h += 0.09 * sin(dot(p, vec2(1.30, 0.90)) + t * 2.6);
-                h += 0.45 * noise(p * 0.55 + vec2(t * 0.45, t * 0.25));
-                h += 0.16 * noise(p * 1.9 - vec2(t * 0.8, t * 0.5));
-                return h;
+            vec3 sky(vec3 d, float flash) {
+                float h = max(d.z, 0.0);
+                vec2 q = d.xy / (h + 0.16) * 1.3 + vec2(uTime * 0.035, uTime * 0.014);
+                float warp = noise(q * 0.9 - uTime * 0.015);
+                float c = fbm(q + warp * 1.4);
+                float wisps = fbm(q * 2.3 + vec2(uTime * 0.05, 7.0));
+                vec3 moonDir = normalize(vec3(0.12, 1.0, 0.42));
+                float md = max(dot(d, moonDir), 0.0);
+                vec3 col = mix(vec3(0.022, 0.036, 0.075), vec3(0.008, 0.013, 0.032), smoothstep(0.1, 0.9, h));
+                col += pow(md, 24.0) * vec3(0.20, 0.25, 0.34) + pow(md, 900.0) * vec3(0.75, 0.80, 0.90);
+                float cover = smoothstep(0.40, 0.70, c);
+                vec3 cloud = mix(vec3(0.014, 0.019, 0.032), vec3(0.11, 0.14, 0.20), smoothstep(0.45, 0.80, c * 0.6 + wisps * 0.4));
+                cloud += pow(md, 6.0) * (1.0 - smoothstep(0.55, 0.80, c)) * vec3(0.22, 0.27, 0.36);
+                col = mix(col, cloud, cover * 0.94);
+                vec2 bd = vec2(sin(uBolt * 6.2831853), cos(uBolt * 6.2831853));
+                float near = pow(max(dot(normalize(d.xy + vec2(0.0001)), bd), 0.0), 6.0);
+                col += flash * (0.08 + 1.0 * cover * c * wisps) * (0.25 + 0.75 * near) * vec3(0.72, 0.80, 1.0);
+                return mix(haze(d, flash), col, smoothstep(0.0, 0.20, h));
+            }
+
+            // inclinacao de uma onda (derivada direta, sem recalcular a altura varias vezes)
+            void wave(vec2 p, vec2 dir, float k, float amp, float speed, float dist, inout vec2 slope, inout float height) {
+                float a = amp / (1.0 + dist * k * 0.09);
+                float ph = dot(p, dir) * k + uTime * speed;
+                float sn = sin(ph);
+                float crest = exp(sn - 1.0);                      // crista pontuda e vale largo
+                height += a * (crest - 0.47) * 2.0;
+                slope += dir * (k * a * 2.0 * crest * cos(ph));
+            }
+
+            vec3 sea(vec3 d, float flash) {
+                float dist = min(2.4 / max(-d.z, 0.012), 200.0);
+                vec2 p = d.xy * dist;
+                vec2 w = p + (tex(p * 0.23 + uTime * 0.05).gb - 0.5) * 2.2;       // entorta as ondas para nao repetir
+                vec2 slope = vec2(0.0);
+                float h = 0.0;
+                wave(w, vec2(0.45, -0.89), 0.55, 0.34, 1.10, dist, slope, h);
+                wave(w, vec2(-0.62, -0.78), 0.92, 0.19, 1.45, dist, slope, h);
+                wave(w, vec2(0.92, -0.39), 1.55, 0.095, 1.90, dist, slope, h);
+                wave(w, vec2(-0.20, -0.98), 2.60, 0.038, 2.50, dist, slope, h);
+                wave(w, vec2(-0.96, -0.28), 4.30, 0.018, 3.20, dist, slope, h);
+                float fine = 1.0 / (1.0 + dist * 0.12);
+                slope += (tex(p * 2.3 + vec2(uTime * 0.7, uTime * 0.5)).gb - 0.5) * 0.34 * fine;
+                slope += (tex(p * 6.1 - vec2(uTime * 0.9, -uTime * 0.6)).gb - 0.5) * 0.22 * fine * fine;
+                vec3 n = normalize(vec3(-slope, 1.0));
+                vec3 r = reflect(d, n);
+                r.z = abs(r.z) + 0.02;
+                r = normalize(r);
+                float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(-d, n), 0.0, 1.0), 5.0);
+                vec3 deep = vec3(0.006, 0.030, 0.048) + max(h, 0.0) * vec3(0.006, 0.060, 0.065);
+                vec3 col = mix(deep, sky(r, flash) * 1.7 + vec3(0.010, 0.018, 0.030), clamp(fres + 0.08, 0.0, 1.0));
+                vec3 moonDir = normalize(vec3(0.12, 1.0, 0.42));
+                col += pow(max(dot(r, moonDir), 0.0), 120.0) * vec3(0.55, 0.65, 0.80) * (0.5 + flash);
+                float foam = smoothstep(0.22, 0.46, h) * smoothstep(0.45, 0.80, noise(p * 4.0 + uTime * 0.35));
+                col = mix(col, vec3(0.30, 0.38, 0.45) * (1.0 + flash), foam / (1.0 + dist * 0.08));
+                return mix(col, haze(d, flash), smoothstep(6.0, 90.0, dist));
             }
 
             vec3 storm(vec3 d, bool ground) {
@@ -1653,25 +1767,12 @@ class VrRenderer(
                 float flash = uFlash;
                 vec3 col;
                 if (d.z < 0.0) {
-                    float dist = min(2.4 / max(-d.z, 0.02), 90.0);
-                    vec2 p = d.xy * dist;
-                    float e = 0.15 + dist * 0.012;
-                    float h = waveHeight(p);
-                    float soften = 1.0 / (1.0 + dist * 0.045);
-                    vec3 n = normalize(vec3((h - waveHeight(p + vec2(e, 0.0))) / e * soften,
-                                            (h - waveHeight(p + vec2(0.0, e))) / e * soften, 1.0));
-                    vec3 r = reflect(d, n);
-                    r.z = abs(r.z);
-                    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-d, n), 0.0), 4.0);
-                    col = mix(vec3(0.006, 0.045, 0.062) * (1.0 + 1.6 * max(h, 0.0)), sky(r, flash) * 1.8 + vec3(0.02, 0.035, 0.05), fres);
-                    float foam = smoothstep(0.45, 0.90, h) * smoothstep(0.35, 0.75, noise(p * 3.0 + uTime * 0.4));
-                    col = mix(col, vec3(0.45, 0.52, 0.58) * (1.0 + flash), foam * soften);
-                    col = mix(col, vec3(0.16, 0.19, 0.24) + flash * vec3(0.05, 0.06, 0.08), smoothstep(12.0, 80.0, dist));
+                    col = sea(d, flash);
                 } else {
                     col = sky(d, flash);
-                    float zig = (noise(vec2(d.z * 30.0, uBolt * 50.0)) - 0.5) * 0.035;
+                    float zig = (noise(vec2(d.z * 30.0, uBolt * 50.0)) - 0.5) * 0.022;
                     float away = abs(fract(az - uBolt - zig + 0.5) - 0.5);
-                    float on = step(d.z, 0.5) * clamp(flash, 0.0, 1.0);
+                    float on = step(d.z, 0.5) * smoothstep(0.0, 0.04, d.z) * clamp(flash, 0.0, 1.0);
                     col += (step(away, 0.0016) + 0.0015 / (away + 0.004) * 0.25) * on * vec3(0.85, 0.9, 1.3);
                 }
                 float x = (az + 0.5) * 110.0 + d.z * 5.0;

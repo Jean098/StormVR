@@ -296,7 +296,7 @@ class VrRoomActivity : Activity() {
         showLastCrash()
         renderer = VrRenderer(this, state, ui) { s -> runOnUiThread { onTexSurface(s) } }
         glView = GLSurfaceView(this).apply {
-            setOnTouchListener { _, ev -> if (vrMode && state.fullscreen) { forwardFullscreenTouch(ev); true } else if (vrMode && fingerCtl) { if (tvApp == TvApp.SABER || !screenGesture(ev)) fingerTouch(ev); true } else false }
+            setOnTouchListener { _, ev -> if (vrMode && state.fullscreen) { forwardFullscreenTouch(ev); true } else if (vrMode && fingerCtl) { if (tvApp == TvApp.SABER) fingerTouch(ev) else screenTouch(ev); true } else false }
             setEGLContextClientVersion(2)
             setZOrderOnTop(true)
             setRenderer(renderer)
@@ -1320,56 +1320,99 @@ class VrRoomActivity : Activity() {
     private var gEl = 0f
     private var gDist = 0f
     private var gWidth = 0f
-    private val gHold = Runnable {
-        gMode = 1
-        gAz = state.scrAz; gEl = state.scrEl
-        cancelAim()
-        glView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-    }
+    // toque direto: tocar = selecionar o que esta embaixo do dedo; arrastar = arrastar; segurar parado = mover a tela
+    private var tpDown = false
+    private var tpDrag = false
+    private var tpDragFrames = 0
+    private var tpUntil = 0L
+    private var tpU = 0f
+    private var tpV = 0f
+    private var tpU0 = 0f
+    private var tpV0 = 0f
+    private var gMoved = false
+    private val tpO = FloatArray(3)
+    private val tpD = FloatArray(3)
 
-    private fun cancelAim() {
-        val t = android.os.SystemClock.uptimeMillis()
-        val c = MotionEvent.obtain(t, t, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
-        fingerTouch(c)
-        c.recycle()
+    private val gHold = Runnable {
+        gMode = 1; gMoved = false
+        gAz = state.scrAz; gEl = state.scrEl
+        glView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
     }
 
     private fun spread(ev: MotionEvent) = kotlin.math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1))
 
-    /** true = o toque foi usado por um gesto da tela (nao vira mira nem clique). */
-    private fun screenGesture(ev: MotionEvent): Boolean {
+    private fun screenTouch(ev: MotionEvent) {
         val w = glView.width.toFloat().coerceAtLeast(1f)
         val h = glView.height.toFloat().coerceAtLeast(1f)
+        val now = android.os.SystemClock.uptimeMillis()
+        val slop = w * 0.02f
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 gMode = 0; gX = ev.x; gY = ev.y
+                tpDown = true; tpDrag = false; tpUntil = 0L
+                tpU = ev.x / w; tpV = ev.y / h; tpU0 = tpU; tpV0 = tpV
                 glView.postDelayed(gHold, 450L)
             }
             MotionEvent.ACTION_POINTER_DOWN -> if (ev.pointerCount == 2) {
                 glView.removeCallbacks(gHold)
                 gMode = 2; gDist = spread(ev).coerceAtLeast(1f); gWidth = state.width
-                cancelAim()
-                return true
+                tpDown = false; tpDrag = false; tpUntil = 0L
             }
             MotionEvent.ACTION_MOVE -> {
-                if (gMode == 0 && kotlin.math.hypot(ev.x - gX, ev.y - gY) > w * 0.025f) glView.removeCallbacks(gHold)
-                if (gMode == 1) {
-                    state.scrAz = (gAz + (ev.x - gX) / w * 120f).coerceIn(-180f, 180f)
-                    state.scrEl = (gEl - (ev.y - gY) / h * 90f).coerceIn(-60f, 60f)
+                val far = kotlin.math.hypot(ev.x - gX, ev.y - gY) > slop
+                when (gMode) {
+                    0 -> if (tpDown) {
+                        tpU = ev.x / w; tpV = ev.y / h
+                        if (far && !tpDrag) { glView.removeCallbacks(gHold); tpDrag = true; tpDragFrames = 0 }
+                    }
+                    1 -> if (far || gMoved) {
+                        gMoved = true
+                        state.scrAz = (gAz + (ev.x - gX) / w * 120f).coerceIn(-180f, 180f)
+                        state.scrEl = (gEl - (ev.y - gY) / h * 90f).coerceIn(-60f, 60f)
+                    }
+                    2 -> if (ev.pointerCount >= 2) state.width = (gWidth * spread(ev) / gDist).coerceIn(1.2f, 7.5f)
                 }
-                if (gMode == 2 && ev.pointerCount >= 2) state.width = (gWidth * spread(ev) / gDist).coerceIn(1.2f, 7.5f)
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
                 glView.removeCallbacks(gHold)
-                if (gMode != 0) { gMode = 0; savePrefs(); return true }
+                if (tpDown && tpDrag) tpUntil = now + 80L
+                else if (tpDown && (gMode == 0 || (gMode == 1 && !gMoved))) tpUntil = now + 150L      // qualquer toque seleciona
+                if (gMode != 0) savePrefs()
+                gMode = 0; tpDown = false; tpDrag = false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                glView.removeCallbacks(gHold)
+                gMode = 0; tpDown = false; tpDrag = false; tpUntil = 0L
             }
         }
-        return gMode != 0
+    }
+
+    private fun touchActive() = tvApp != TvApp.SABER && (tpDown || android.os.SystemClock.uptimeMillis() < tpUntil)
+
+    /** O dedo vira o ponteiro direito, saindo do olho e passando pelo ponto tocado. */
+    private fun updateTouchPointer() {
+        if (!touchActive() || gMode == 2) return
+        val s = state
+        val press = tpDrag || android.os.SystemClock.uptimeMillis() < tpUntil
+        var u = tpU
+        var v = tpV
+        if (tpDrag && tpDragFrames++ == 0) { u = tpU0; v = tpV0 }          // o arrasto comeca onde o dedo encostou
+        if (!renderer.touchRay(u, v, tpO, tpD)) return
+        s.laserHand[1] = false
+        s.lox[1] = s.headX + 0.22f; s.loy[1] = s.headY + 0.40f; s.loz[1] = s.headZ - 0.35f
+        s.rox[1] = tpO[0]; s.roy[1] = tpO[1]; s.roz[1] = tpO[2]
+        if (s.intersectSurface(tpO[0], tpO[1], tpO[2], tpD[0], tpD[1], tpD[2], hubHit)) {
+            s.ax[1] = hubHit[0].coerceIn(-7f, 7f)
+            s.az[1] = hubHit[1].coerceIn(-3f, 3.6f)
+        }
+        s.lastMove[1] = android.os.SystemClock.uptimeMillis()
+        if (press && gMode == 0) s.pressed[1] = true
     }
 
     /** Aplica os dedos como se fossem os controles que não estão conectados (controle real e mãos rastreadas têm prioridade). */
     private fun updateFingerControllers() {
         if (!fingerCtl) return
+        if (tvApp != TvApp.SABER) { updateTouchPointer(); return }
         val s = state
         val now = android.os.SystemClock.uptimeMillis()
         for (i in 0..1) {
@@ -1489,7 +1532,7 @@ class VrRoomActivity : Activity() {
      */
     private fun updateGaze() {
         val s = state
-        gazeOn = s.dwell && !ControllerHub.hand(false).active() && !(s.handsOn && s.handState >= 3)
+        gazeOn = !touchActive() && s.dwell && !ControllerHub.hand(false).active() && !(s.handsOn && s.handState >= 3)
         if (!gazeOn) return
         val g = s.gaze
         val ox = s.headX
