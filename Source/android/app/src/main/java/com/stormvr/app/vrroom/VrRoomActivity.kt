@@ -225,6 +225,7 @@ class VrRoomActivity : Activity() {
         state.imuPos = p.getBoolean("imupos", true)
         state.handMaxFps = p.getInt("handfps", 30).coerceIn(10, 60)
         state.scrAz = p.getFloat("scraz", 0f).coerceIn(-180f, 180f)
+        state.sceneLight = p.getFloat("scenelight", 1f).coerceIn(0.1f, 2.2f)
         state.width = p.getFloat("scrwidth", state.width).coerceIn(1.2f, 7.5f)
         state.scrEl = p.getFloat("screl", 0f).coerceIn(-80f, 80f)
         state.scrYaw = p.getFloat("scryaw", 0f).coerceIn(-180f, 180f)
@@ -255,7 +256,7 @@ class VrRoomActivity : Activity() {
             .putFloat("dscrw", state.dotsScreenW).putFloat("dscrh", state.dotsScreenH)
             .putBoolean("imupos", state.imuPos)
             .putInt("handfps", state.handMaxFps)
-            .putFloat("scraz", state.scrAz).putFloat("screl", state.scrEl).putFloat("scrwidth", state.width)
+            .putFloat("scraz", state.scrAz).putFloat("screl", state.scrEl).putFloat("scrwidth", state.width).putFloat("scenelight", state.sceneLight)
             .putFloat("scryaw", state.scrYaw).putFloat("scrpitch", state.scrPitch).putFloat("scrroll", state.scrRoll)
             .apply()
     }
@@ -2302,6 +2303,16 @@ class VrRoomActivity : Activity() {
 
     private fun setScreenHidden(h: Boolean) { state.screenHidden = h; ui.screenHidden = h; ui.setMenu(ui.menuOpen) }
 
+    private val LIGHTS = floatArrayOf(0.1f, 0.25f, 0.4f, 0.6f, 0.8f, 1f, 1.25f, 1.5f, 1.8f, 2.2f)
+
+    private fun stepLight(dir: Int) {
+        var i = 0
+        for (k in LIGHTS.indices) if (kotlin.math.abs(LIGHTS[k] - state.sceneLight) < kotlin.math.abs(LIGHTS[i] - state.sceneLight)) i = k
+        state.sceneLight = LIGHTS[(i + dir).coerceIn(0, LIGHTS.size - 1)]
+        savePrefs()
+        toast("Brilho do cenário: ${(state.sceneLight * 100).toInt()}%")
+    }
+
     private fun toolbarAction(id: Int) {
         ui.tbFlash = id
         tbFlashUntil = SystemClock.uptimeMillis() + 130
@@ -2313,6 +2324,8 @@ class VrRoomActivity : Activity() {
             VrUi.B_TVHOME -> { setScreenHidden(false); showTv(TvApp.HOME) }                               // Home = tela inicial da telona (reabre a tela)
             VrUi.B_HIDE -> setScreenHidden(!state.screenHidden)
             VrUi.B_MENU -> ui.setMenu(!ui.menuOpen)
+            VrUi.B_DIM -> stepLight(-1)
+            VrUi.B_BRIGHT -> stepLight(+1)
             VrUi.B_URL -> {
                 urlText.setLength(0)
                 kbTargetUrl = true

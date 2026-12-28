@@ -619,7 +619,7 @@ class VrRenderer(
     private var noiseTex = 0
     // ceu e mar sao desenhados com metade da largura e da altura (1/4 dos pixels) e depois ampliados
     private var backFbo = 0; private var backTex = 0; private var backDepth = 0; private var backW = 0; private var backH = 0
-    private var blitProg = 0; private var blitPos = 0; private var blitTex = 0
+    private var blitProg = 0; private var blitPos = 0; private var blitTex = 0; private var blitLight = 0; private var rSceneLight = 0
     private val prevFbo = IntArray(1)
     private val prevPort = IntArray(4)
     private var seaProg = 0
@@ -673,11 +673,13 @@ class VrRenderer(
         roomProg = program(ROOM_VS, ROOM_FS)
         rPos = GLES20.glGetAttribLocation(roomProg, "aPos")
         rNoise = GLES20.glGetUniformLocation(roomProg, "uNoise")
+        rSceneLight = GLES20.glGetUniformLocation(roomProg, "uSceneLight")
         noiseTex = buildNoise()
         backFbo = 0; backTex = 0; backDepth = 0; backW = 0; backH = 0
         blitProg = program(BLIT_VS, BLIT_FS)
         blitPos = GLES20.glGetAttribLocation(blitProg, "aPos")
         blitTex = GLES20.glGetUniformLocation(blitProg, "uTex")
+        blitLight = GLES20.glGetUniformLocation(blitProg, "uSceneLight")
         seaProg = program(SEA_VS, FS_PREC + STORM_LIB + SEA_MAIN)
         seaPos = GLES20.glGetAttribLocation(seaProg, "aPos")
         seaVP = GLES20.glGetUniformLocation(seaProg, "uVP")
@@ -1656,6 +1658,7 @@ class VrRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, backTex)
         GLES20.glUniform1i(blitTex, 0)
+        GLES20.glUniform1f(blitLight, st.sceneLight)
         lensQuad.position(0)
         GLES20.glVertexAttribPointer(blitPos, 2, GLES20.GL_FLOAT, false, 8, lensQuad)
         GLES20.glEnableVertexAttribArray(blitPos)
@@ -1675,6 +1678,7 @@ class VrRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         val time = (android.os.SystemClock.elapsedRealtime() % 600000L) / 1000f
         GLES20.glUniform1f(rTime, time)
+        GLES20.glUniform1f(rSceneLight, st.sceneLight)
         val cycle = (android.os.SystemClock.elapsedRealtime() % StormSound.CYCLE_MS) / 1000f
         var flash = 0f
         var bolt = 0f
@@ -1976,8 +1980,9 @@ class VrRenderer(
         private const val BLIT_FS = """
             precision mediump float;
             uniform sampler2D uTex;
+            uniform float uSceneLight;
             varying vec2 vUV;
-            void main() { gl_FragColor = texture2D(uTex, vUV); }
+            void main() { gl_FragColor = vec4(texture2D(uTex, vUV).rgb * uSceneLight, 1.0); }
         """
 
         // ----- sala procedural -----
@@ -1997,6 +2002,7 @@ class VrRenderer(
 
         private const val ROOM_FS = FS_PREC + STORM_LIB + """
             uniform vec4 uColor;
+            uniform float uSceneLight;
             uniform float uMode;
             uniform vec2 uScale;
             uniform vec4 uLight;
@@ -2023,7 +2029,7 @@ class VrRenderer(
                 int mode = int(uMode + 0.5);
 
                 if (mode == 8) { gl_FragColor = uColor; return; }
-                if (mode == 11) { gl_FragColor = vec4(cloth(uColor.rgb, vW), 1.0); return; }
+                if (mode == 11) { gl_FragColor = vec4(cloth(uColor.rgb, vW) * uSceneLight, 1.0); return; }
                 if (mode >= 9) { gl_FragColor = vec4(skyFull(normalize(vW)), 1.0); return; }
 
                 if (mode == 4) {                       // brilho radial (ambilight)

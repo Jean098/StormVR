@@ -141,6 +141,7 @@ class VrState {
 
     // janela
     @Volatile var width = 3.6f
+    @Volatile var sceneLight = 1f      // brilho do cenario em volta da tela (a tela nao muda)
     @Volatile var distance = 3.0f
     @Volatile var wx = 0f
     @Volatile var wz = 0.5f

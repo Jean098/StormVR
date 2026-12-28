@@ -85,7 +85,9 @@ class VrUi {
         const val B_TVHOME = 17    // volta para a Home da telona (antes era um botão solto no canto da tela)
         const val B_MENU = 18      // mostra/esconde todas as outras opções (e os cantos e textos de diagnóstico)
         const val B_HIDE = 19      // fecha / reabre a tela (o Home também reabre)
-        const val B_COUNT = 20
+        const val B_DIM = 20       // escurece o cenario em volta da tela
+        const val B_BRIGHT = 21    // clareia o cenario
+        const val B_COUNT = 22
     }
 
     val toolbar = UiPanel(VrState.TB_W, VrState.TB_H)
@@ -96,7 +98,7 @@ class VrUi {
     // ---- barra de ferramentas ----
     private val labels = arrayOf(
         "Voltar", "Avançar", "Recarregar", "Início", "",
-        "Z−", "Z+", "Teclado", "Curva", "6DoF", "Mãos", "Ponteiro", "2 Mãos", "Leve", "Câmera", "Centrar", "Sair", "Home", "Menu", "Fechar tela"
+        "Z−", "Z+", "Teclado", "Curva", "6DoF", "Mãos", "Ponteiro", "2 Mãos", "Leve", "Câmera", "Centrar", "Sair", "Home", "Menu", "Fechar tela", "Brilho −", "Brilho +"
     )
 
     @Volatile var screenHidden = false
@@ -152,7 +154,7 @@ class VrUi {
         for (r in tbRects) r.setEmpty()
         if (!menuOpen) {
             // barra COMPACTA e centralizada: Voltar, Início, Home, Teclado, Menu
-            val ids = intArrayOf(B_BACK, B_HOME, B_TVHOME, B_KB, B_MENU)
+            val ids = intArrayOf(B_BACK, B_HOME, B_TVHOME, B_KB, B_DIM, B_BRIGHT, B_MENU)
             val bw = 250f
             val total = ids.size * bw + (ids.size - 1) * gap
             var x = (VrState.TB_W - total) / 2f
