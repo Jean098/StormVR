@@ -18,6 +18,7 @@ android {
         debug {
             applicationIdSuffix = ".tempestade"
             isDebuggable = false          // app "depuravel" roda bem mais lento e esquenta mais
+            ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }     // so o S22: APK bem menor, baixa sem quebrar
         }
         release { isMinifyEnabled = false }
     }
