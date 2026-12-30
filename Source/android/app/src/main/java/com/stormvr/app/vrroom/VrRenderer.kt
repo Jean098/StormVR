@@ -872,7 +872,7 @@ class VrRenderer(
     private var lastDrawNs = 0L
 
     override fun onDrawFrame(gl: GL10?) {
-        val wait = 15_000_000L - (System.nanoTime() - lastDrawNs)         // no maximo ~60 quadros por segundo
+        val wait = (if (st.trackOnly) 15_000_000L else 31_000_000L) - (System.nanoTime() - lastDrawNs)   // modo economico: ~30 quadros por segundo
         if (wait > 1_000_000L) try { Thread.sleep(wait / 1_000_000L) } catch (_: InterruptedException) {}
         lastDrawNs = System.nanoTime()
         if (st.trackOnly) {                                   // "Iniciar rastreamento": só sensores/ARCore/mãos, sem desenhar a sala
@@ -1651,8 +1651,8 @@ class VrRenderer(
 
     /** Disco em volta do usuario, com mais pontos perto e menos longe. */
     private fun buildSea() {
-        val na = 128
-        val nr = 72
+        val na = 96
+        val nr = 56
         val v = ByteBuffer.allocateDirect((na + 1) * (nr + 1) * 8).order(ByteOrder.nativeOrder()).asFloatBuffer()
         for (j in 0..nr) {
             val t = j.toFloat() / nr
@@ -1770,7 +1770,7 @@ class VrRenderer(
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
         GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevPort, 0)
         val scissor = GLES20.glIsEnabled(GLES20.GL_SCISSOR_TEST)
-        val small = bindBack(prevPort[2] / 2, prevPort[3] / 2)
+        val small = bindBack(prevPort[2] / 3, prevPort[3] / 3)
         if (small) {
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
             GLES20.glViewport(0, 0, backW, backH)

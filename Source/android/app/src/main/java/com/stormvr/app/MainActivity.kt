@@ -60,19 +60,16 @@ class MainActivity : Activity() {
         fun dp(v: Int) = Ui.dp(c, v)
         val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(30), dp(18), dp(24)); background = Ui.screenBg() }
 
-        // ---- topo: logo + nome + engrenagem (configurações) + coração (apoie)
+        // ---- topo: logo + nome + engrenagem (configurações)
         val top = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(14)) }
         top.addView(android.widget.ImageView(c).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(52), dp(52)))
         val names = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
         names.addView(TextView(c).apply { text = "StormVR"; textSize = 26f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD) })
-        names.addView(TextView(c).apply { text = "Seu celular vira headset e controles"; textSize = 12.5f; setTextColor(Ui.MUTED) })
         top.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
         fun roundBtn(t: String, onClick: () -> Unit) = TextView(c).apply {
             text = t; textSize = 21f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); isClickable = true
             background = Ui.round(Ui.CARD2, 24, c, Ui.STROKE); setOnClickListener { onClick() }
         }
-        top.addView(roundBtn("💜") { startActivity(Intent(c, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_TAB, SettingsActivity.TAB_SUPPORT)) },
-            LinearLayout.LayoutParams(dp(46), dp(46)).apply { rightMargin = dp(8) })
         top.addView(roundBtn("⚙") { startActivity(Intent(c, SettingsActivity::class.java)) }, LinearLayout.LayoutParams(dp(46), dp(46)))
         root.addView(top)
 
@@ -103,11 +100,6 @@ class MainActivity : Activity() {
             Ui.tile(c, "📱", "Aplicativos", "apps do Android na TV") { startActivity(Intent(c, com.stormvr.app.applauncher.AppLauncherActivity::class.java)) },
             Ui.tile(c, "🎮", "Gamepad", "mapear botões") { startActivity(Intent(c, GamepadMapActivity::class.java)) }))
 
-        // ---- apoie
-        root.addView(Ui.button(c, "💜  Me ajude a continuar melhorando o StormVR", primary = true) {
-            startActivity(Intent(c, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_TAB, SettingsActivity.TAB_SUPPORT))
-        })
-        root.addView(Ui.label(c, "Toque na engrenagem ⚙ para ajustes: posição do celular no headset, Bluetooth, S Pen, Moonlight e mais.", 12f, Ui.MUTED))
         return ScrollView(c).apply { addView(root); background = Ui.screenBg(); isVerticalScrollBarEnabled = false }
     }
 

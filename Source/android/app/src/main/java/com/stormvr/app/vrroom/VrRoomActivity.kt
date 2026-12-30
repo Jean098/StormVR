@@ -226,8 +226,8 @@ class VrRoomActivity : Activity() {
         state.handMaxFps = p.getInt("handfps", 30).coerceIn(10, 60)
         state.scrAz = p.getFloat("scraz", 0f).coerceIn(-180f, 180f)
         state.rainAmount = p.getFloat("rain", 1f).coerceIn(0f, 2f)
-        state.handsOn = p.getBoolean("handson", true)
-        state.twoHands = p.getBoolean("twohands", true)
+        state.handsOn = p.getBoolean("handson", false)
+        state.twoHands = p.getBoolean("twohands", false)
         state.sceneLight = p.getFloat("scenelight", 1f).coerceIn(0.1f, 2.2f)
         state.width = p.getFloat("scrwidth", state.width).coerceIn(1.2f, 7.5f)
         state.scrEl = p.getFloat("screl", 0f).coerceIn(-80f, 80f)
@@ -320,8 +320,10 @@ class VrRoomActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         setContentView(root)
-        requestedOrientation = if (com.stormvr.app.Prefs(this).orientation == 1) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                               else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE   // travada: sem rotação automática
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT   // menu em pé; deita só dentro da sala
+        glView.addOnLayoutChangeListener { _, l, t, r, btm, ol, ot, orr, ob ->
+            if (vrMode && (r - l != orr - ol || btm - t != ob - ot)) glView.post { applyLite(); updateSepFrac() }
+        }
         state.rotation = fixedRotation()
         state.sixDof = com.stormvr.app.Prefs(this).sixDof          // 3DoF/6DoF: uma escolha só, na tela inicial
         state.predMs = com.stormvr.app.Prefs(this).predictionMs.toFloat()
@@ -778,17 +780,12 @@ class VrRoomActivity : Activity() {
             }
             av(fpsBtn)
         }
-        // cabeçalho (título, Entrar, tela cheia, apoio) ROLA junto com as abas: ao rolar para baixo ele sobe e some, sobrando a tela toda para as opções
+        // cabeçalho (título, Entrar, tela cheia) ROLA junto com as abas: ao rolar para baixo ele sobe e some, sobrando a tela toda para as opções
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(title)
             addView(startBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
             addView(fsBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-            addView(Button(this@VrRoomActivity).apply {
-                text = "💜  Me ajude a continuar melhorando o StormVR"; isAllCaps = false; setTextColor(Color.WHITE); stateListAnimator = null
-                background = com.stormvr.app.Ui.round(com.stormvr.app.Ui.CARD2, 16, this@VrRoomActivity, com.stormvr.app.Ui.ACCENT)
-                setOnClickListener { startActivity(android.content.Intent(this@VrRoomActivity, com.stormvr.app.SettingsActivity::class.java).putExtra(com.stormvr.app.SettingsActivity.EXTRA_TAB, com.stormvr.app.SettingsActivity.TAB_SUPPORT)) }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = dp(6) })
         }
         val tabsView = com.stormvr.app.Ui.tabs(this, listOf(
             "🌐 Navegador" to pgNav, "🖥 Tela" to pgTela, "✋ Mãos e 6DoF" to pgMaos, "🔭 Lente" to pgLens,
@@ -1024,6 +1021,9 @@ class VrRoomActivity : Activity() {
         homeUrl = normalizeUrl(urlField.text.toString())
         if (currentUrl.isEmpty()) currentUrl = homeUrl
         vrMode = true
+        requestedOrientation = if (com.stormvr.app.Prefs(this).orientation == 1) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                               else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE   // travada: sem rotação automática
+        state.rotation = fixedRotation()
         applyExtras(); extras?.recenter()
         startPanel.visibility = View.GONE
         glView.visibility = View.VISIBLE
@@ -1047,6 +1047,7 @@ class VrRoomActivity : Activity() {
 
     private fun exitVr() {
         vrMode = false
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         extras?.stop()
         stopHub()
         stopPcLink()

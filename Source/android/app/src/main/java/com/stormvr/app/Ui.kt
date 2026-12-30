@@ -54,7 +54,7 @@ object Ui {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(c, 14) }
     }
 
-    /** Cartão com cabeçalho: ícone (emoji) em círculo roxo + título + explicação curta. O conteúdo vai em cima do cartão devolvido. */
+    /** Cartão com cabeçalho: ícone (emoji) em círculo roxo + título (sem textos explicativos). O conteúdo vai em cima do cartão devolvido. */
     fun section(c: Context, emoji: String, title: String, sub: String? = null): LinearLayout {
         val card = card(c)
         val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -64,7 +64,6 @@ object Ui {
         }, LinearLayout.LayoutParams(dp(c, 42), dp(c, 42)))
         val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(c, 12), 0, 0, 0) }
         col.addView(TextView(c).apply { text = title; textSize = 17f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
-        if (sub != null) col.addView(TextView(c).apply { text = sub; textSize = 12.5f; setTextColor(MUTED) })
         head.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(head)
         return card

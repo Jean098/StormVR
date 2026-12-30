@@ -26,7 +26,7 @@ class SettingsActivity : Activity() {
             text = "‹"; textSize = 26f; setTextColor(Color.WHITE); gravity = android.view.Gravity.CENTER
             background = Ui.round(Ui.CARD2, 23, this@SettingsActivity, Ui.STROKE); isClickable = true; setOnClickListener { finish() }
         }, LinearLayout.LayoutParams((46 * d).toInt(), (46 * d).toInt()))
-        top.addView(Ui.title(this, "⚙  Configurações", "Tudo do StormVR, separado por assunto"), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = (12 * d).toInt() })
+        top.addView(Ui.title(this, "⚙  Configurações"), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = (12 * d).toInt() })
 
         val tab = intent.getIntExtra(EXTRA_TAB, 0)
         root.addView(Ui.tabs(this, listOf(
@@ -35,7 +35,6 @@ class SettingsActivity : Activity() {
             "🕹 Controles" to pageControls(),
             "✒️ S Pen" to pageSPen(),
             "📺 Moonlight" to pageMoonlight(),
-            "💜 Apoie e redes" to pageSupport(),
             "🔐 Shizuku" to com.stormvr.app.shizuku.ShizukuPanel.build(this)
         ), tab, top), LinearLayout.LayoutParams(-1, 0, 1f))      // o cabeçalho rola junto com o conteúdo
         setContentView(root)
@@ -115,7 +114,5 @@ class SettingsActivity : Activity() {
         return p
     }
 
-    private fun pageSupport(): LinearLayout { val p = Ui.page(this); SupportUi.addTo(this, p); return p }
-
-    companion object { const val EXTRA_TAB = "tab"; const val TAB_SUPPORT = 5; const val TAB_SHIZUKU = 6 }
+    companion object { const val EXTRA_TAB = "tab"; const val TAB_SHIZUKU = 5 }
 }

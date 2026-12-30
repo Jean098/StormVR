@@ -55,13 +55,13 @@ class VrState {
     @Volatile var curved = true
     @Volatile var sixDof = true
     @Volatile var arState = 0       // 0 desligado, 1 procurando, 2 rastreando
-    @Volatile var handsOn = true     // rastreamento de mãos
+    @Volatile var handsOn = false    // rastreamento de mãos
     @Volatile var handLasers = true  // lasers saindo das mãos
     @Volatile var handState = 0      // 0 off, 1 carregando modelo, 2 procurando mãos, 3 rastreando
     @Volatile var passthrough = false // modo câmera: sem sala, mostra a imagem da câmera
     @Volatile var handAim = 0         // 0 = olho -> pinça (alinhada), 1 = braço (amplificada)
     @Volatile var lite = false        // modo leve: menos resolução/detalhes, mais FPS
-    @Volatile var twoHands = true     // rastrear 2 mãos (mais pesado) em vez de 1
+    @Volatile var twoHands = false    // rastrear 2 mãos (mais pesado) em vez de 1
     @Volatile var handScale = 1f      // calibração do tamanho da mão (distância estimada)
     // Fonte das "mãos": 0 = mãos (MediaPipe), 1 = CONTROLE 6DoF COM BOLINHAS (celular-controle mostrando 5 bolinhas; ver DotDetector)
     @Volatile var handSource = 0
@@ -132,7 +132,7 @@ class VrState {
     @Volatile var headStampUs = 0L               // instante da pose (SystemClock.elapsedRealtimeNanos()/1000)
     @Volatile var headRecenterCount = 0
     @Volatile var poseCount = 0L
-    @Volatile var handMaxFps = 45                // teto de quadros/s do rastreamento de mãos (menos calor; 15-60)
+    @Volatile var handMaxFps = 30                // teto de quadros/s do rastreamento de mãos (menos calor; 15-60)
     @Volatile var clickFreezeMs = 120            // ao apertar o gatilho o ponteiro fica parado esse tempo (ms) para o clique não virar arrasto
     @Volatile var headHz = 100                   // taxa de envio da cabeça ao PC (Hz), independente do FPS da tela/câmera
     @Volatile var pinchSmooth = 0.5f             // 0..1: suavização da bolinha da pinça (0 = cola nos dedos, 1 = bem suave)
